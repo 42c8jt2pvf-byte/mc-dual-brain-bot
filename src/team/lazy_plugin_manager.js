@@ -1,4 +1,4 @@
-// On-Demand Lazy Plugin Manager (0 MB startup footprint + RSS memory guard + idle eviction)
+﻿// On-Demand Lazy Plugin Manager (0 MB startup footprint + RSS memory guard + idle eviction)
 // Designed for RAM-constrained servers (e.g., 3.8 GiB VPS sharing Paper + LLM bot + QQ bridge).
 
 export class LazyPluginManager {
@@ -96,9 +96,9 @@ export function registerDefaultPlugins(manager) {
 
     manager.register('hawkeye', {
         heavy: false,
-        description: 'Ranged bow/crossbow auto-aiming (mineflayer-hawkeye)',
+        description: 'Ranged bow/crossbow auto-aiming (minecrafthawkeye)',
         loader: async (agent) => {
-            const mod = await import('mineflayer-hawkeye');
+            const mod = await import('minecrafthawkeye');
             const plugin = mod.default || mod;
             if (agent?.bot && plugin && !agent.bot.hawkEye) agent.bot.loadPlugin(plugin);
             return { autoAttack: (target) => agent?.bot?.hawkEye?.autoAttack?.(target, 'bow') };
@@ -129,3 +129,4 @@ export function registerDefaultPlugins(manager) {
         },
     });
 }
+
