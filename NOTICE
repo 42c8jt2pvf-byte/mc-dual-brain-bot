@@ -1,0 +1,13 @@
+mc-dual-brain-bot
+Copyright (C) 2026 jingjiangze
+
+This project is licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
+
+Third-Party Attributions & Architectural Inspiration:
+- Mindcraft (https://github.com/mindcraft-bots/mindcraft) — MIT License.
+  This repository provides modular dual-system extensions (ActionQueue, Coordinator,
+  batched command parsing, and progress watcher) designed to integrate with Mindcraft
+  and Mineflayer runtimes.
+- Mineflayer & PrismarineJS ecosystem (https://github.com/PrismarineJS/mineflayer) — MIT License.
+- Architectural inspiration from 2025–2026 dual-system embodied agent research:
+  JoyTwin (2026), RRARA (2026), AgileThinker (ICLR 2026), and Talker-Reasoner (2024).

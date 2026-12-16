@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+keys.json
+*.pem
+*.key
+bots/*/memory.json
+bots/*/events.json
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

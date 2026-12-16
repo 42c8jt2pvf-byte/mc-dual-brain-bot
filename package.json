@@ -1,0 +1,21 @@
+{
+  "name": "mc-dual-brain-bot",
+  "version": "0.1.0",
+  "description": "Minecraft-native Acting-While-Thinking dual-system AI companion architecture (ActionQueue + Background Prefetch + Multi-Brain Coordinator) built on Mineflayer/Mindcraft.",
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "author": "jingjiangze",
+  "keywords": [
+    "minecraft",
+    "mineflayer",
+    "mindcraft",
+    "llm-agent",
+    "dual-system",
+    "acting-while-thinking",
+    "ai-companion"
+  ],
+  "scripts": {
+    "check": "node --check src/team/action_queue.js && node --check src/team/coordinator.js",
+    "watch": "python tools/watch_mc_progress.py --once"
+  }
+}
