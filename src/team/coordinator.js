@@ -161,6 +161,7 @@ export class Coordinator {
             BUILD.test(goal)
                 ? '【建造提效】大面积搭墙/立柱/封顶优先用 !newAction 写一段循环 JS 一次搭完一整面或四根柱子，别拆成很多轮。'
                 : '',
+            '【按需插件库】优先用现成命令与 !usePlugin(tool/hawkeye/已有自定义插件) 或 !buildBlueprint(cozy_cabin/watchtower/wheat_farm/bridge/torch_perimeter)；仅当现成命令和插件都无法实现时，再用 !forgePlugin(name, requirement) 调无头 Claude Code 现写轻量插件并热加载复用。',
             '【静默规则】严禁在公屏发送任何“[进度 ...]”或模板进度条；自主执行时直接给 command 代码块安静干活，不必每步说话；玩家说话时最多回一句自然简短的简体中文再跟 command 块；如需要自主设定或修改长期目标可直接调用 !goal。',
         ].filter(Boolean);
         this.directive = lines.join('\n');
