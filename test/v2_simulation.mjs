@@ -85,36 +85,36 @@ async function runTests() {
 
     // Now test preemption discarding stale prefetch & cancelling token
     aq.startPrefetch([{ role: 'user', content: 'stale' }], {}, v0);
-    const v1 = aq.bumpVersion('player:jingjiangze');
+    const v1 = aq.bumpVersion('player:Steve');
     assert.equal(v1, v0 + 1);
     assert.equal(tok0.isCancelled, true, 'old token must be cancelled');
-    assert.equal(cancelledReason, 'player:jingjiangze');
+    assert.equal(cancelledReason, 'player:Steve');
     const discarded = await aq.consumePrefetch(v0);
     assert.equal(discarded, null, 'stale prefetch must be discarded');
     console.log('[PASS] 2. ActionQueue CancellationToken + Prefetch + Zero Progress Spam');
 
     // 3. GoalManager: casual chat vs explicit set vs modify vs repeated emphasis vs clear
     const gm = agent.goalManager;
-    const casual = gm.evaluatePlayerMessage('jingjiangze', '你在干嘛呢？');
+    const casual = gm.evaluatePlayerMessage('Steve', '你在干嘛呢？');
     assert.equal(casual.action, 'none', 'casual chat must not mutate goal');
 
     // Repeated emphasis test (idle -> auto-promote on 2nd mention!)
-    const m1 = gm.evaluatePlayerMessage('jingjiangze', '最近铁矿好像不够用了');
+    const m1 = gm.evaluatePlayerMessage('Steve', '最近铁矿好像不够用了');
     assert.equal(m1.action, 'none', 'single casual mention should not set goal yet');
-    const m2 = gm.evaluatePlayerMessage('jingjiangze', '家里真的缺铁矿啊');
+    const m2 = gm.evaluatePlayerMessage('Steve', '家里真的缺铁矿啊');
     assert.equal(m2.action, 'promote', '2nd mention of same topic must auto-promote to goal');
     await gm.applyDecision(m2);
     assert.equal(agent.self_prompter.isActive(), true, 'promoted goal must activate self_prompter');
     assert.match(agent.self_prompter.prompt, /铁矿/);
 
     // Modify active goal smoothly
-    const mod = gm.evaluatePlayerMessage('jingjiangze', '顺便多插点火把照明');
+    const mod = gm.evaluatePlayerMessage('Steve', '顺便多插点火把照明');
     assert.equal(mod.action, 'modify', 'refinement during active goal must modify in place');
     await gm.applyDecision(mod);
     assert.match(agent.self_prompter.prompt, /火把/, 'active goal must include modification');
 
     // Explicit switch to a new goal
-    const sw = gm.evaluatePlayerMessage('jingjiangze', '把目标改成建一个带农场的小木屋');
+    const sw = gm.evaluatePlayerMessage('Steve', '把目标改成建一个带农场的小木屋');
     assert.equal(sw.action, 'set', 'explicit switch must set new goal');
     await gm.applyDecision(sw);
     assert.match(agent.self_prompter.prompt, /带农场的小木屋/);
@@ -125,7 +125,7 @@ async function runTests() {
     assert.equal(agent.self_prompter.isActive(), true);
 
     // Explicit clear
-    const clr = gm.evaluatePlayerMessage('jingjiangze', '取消目标，先休息吧');
+    const clr = gm.evaluatePlayerMessage('Steve', '取消目标，先休息吧');
     assert.equal(clr.action, 'clear');
     await gm.applyDecision(clr);
     assert.equal(agent.self_prompter.isActive(), false, 'clear must stop self_prompter');

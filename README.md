@@ -30,8 +30,16 @@ Player Chat / World Telemetry (Mineflayer 20Hz)
 
 - `src/team/action_queue.js` — `ActionQueue` with `intentVersion` preemption, MC-native hazard monitor (`checkMCHazard`), background prefetch lifecycle (`startPrefetch` / `consumePrefetch`), and compact stage progress formatter.
 - `src/team/coordinator.js` — Multi-brain router (`chat` / `execute` / `plan+vision`) with per-turn directive isolation, batched JSON array prompt guidance, and `!newAction` loop encouragement.
+- `src/team/lazy_plugin_manager.js` — zero-load-on-boot plugin registry with per-plugin dynamic `import()`, 5-minute idle eviction, and an RSS circuit breaker (default 260 MiB) that skips heavy plugins under memory pressure.
+- `src/team/body_arbiter.js` — body-lock priority arbitration (`GUARDIAN 100 > PLAYER 70 > AUTONOMOUS 30`) with `AbortSignal` preemption so pathfinding and actions never fight each other.
+- `src/team/stuck_detector.js` — 4-level automatic unstuck ladder: 2× jump/strafe → 4× clear obstructing blocks → 6× dig/pillar out → 8× abort path and replan.
+- `src/team/plugin_hub.js` — 3-tier hot-reloadable plugin routing (reuse existing → lightweight shim → forge new) backed by a persistent `plugins/library/registry.json`.
+- `src/team/plugin_forge.js` — on-demand headless `claude -p` subprocess that writes a plugin, gates it with `node --check`, then hot-loads it via a versioned ESM URL (single job at a time, process exits after use, 0 MB idle).
+- `src/patterns/blueprint_builder.js` + `src/patterns/catalog.js` — parametric blueprint builds (`cozy_cabin`, `watchtower`, `wheat_farm`, `bridge`, `torch_perimeter`) with material bills and ordered build stages.
+- `src/team/state_delta.js` / `src/team/goal_manager.js` — incremental state diffing with cancellation tokens, and queued autonomous goal management.
 - `profiles/companion.example.json` — Sanitized multi-model profile template (Dialogue, Executor, Code, Planner, Vision, Memory).
 - `tools/watch_mc_progress.py` — Zero-daemon on-demand progress watcher with optional local DeepSeek/Claude Code diagnostic summaries.
+- `test/` — offline simulations: `v2_simulation.mjs`, `v3_lazy_ecosystem.mjs`, `v4_plugin_hub.mjs` (all run with plain `node`, no Minecraft server required).
 
 ## 2025–2026 Open-Source Minecraft AI Bot Landscape
 
@@ -45,6 +53,40 @@ Player Chat / World Telemetry (Mineflayer 20Hz)
 | **byte-qq/NeuroBridge** | Forge Mod + Baritone + MCP | Native client-side Baritone pathing + MCP action layer | MIT |
 | **ygbkfc/BlockBuddy** | Mineflayer + ViaProxy | High-level skill loop + memory + companion persona | GPL-3.0 |
 | **mc-dual-brain-bot (this repo)** | Mindcraft/Mineflayer Dual-System | Batched `ActionQueue` + background prefetch + `intentVersion` preemption in 1 Node process | **GPL-3.0-or-later** |
+
+## Lazy Plugin Ecosystem & Headless Claude Code Forge (v3/v4)
+
+The bot starts with **zero** optional plugins loaded. Every capability is `import()`-ed the first time it is actually needed and released again after 5 minutes of idleness, so a 2-core / 4 GB box can run the whole stack alongside a Minecraft server.
+
+| Tier | Strategy | Examples |
+|---|---|---|
+| 1. Reuse | Prefer existing Mineflayer plugins, loaded on demand | `pathfinder`, `collectblock`, `pvp`, `auto-eat`, `armor-manager` |
+| 2. Shrink | Replace heavy plugins with pure-JS subsets | `blueprint_builder.js` instead of a canvas-heavy builder, `lightweight_view.js` instead of a resident `prismarine-viewer` |
+| 3. Forge | When nothing fits, ask headless Claude Code to write a new plugin and hot-load it | `plugin_forge.js` → `plugins/library/registry.json` |
+
+The forge runs `claude -p … --output-format json --max-turns 6 --allowedTools Write,Edit,Read,Bash(node --check:*)`. A typical plugin takes ~25 s end-to-end, is syntax-gated with `node --check`, and is then dynamic-imported with a cache-busting URL (the previous version's `dispose()` is called first).
+
+### Forge prerequisites (verified on Node 22 / Linux)
+
+1. `claude` CLI ≥ 2.x on `PATH` (`npm i -g @anthropic-ai/claude-code`; a slow mirror like `registry.npmmirror.com` works fine).
+2. An **Anthropic-compatible** endpoint for `ANTHROPIC_BASE_URL` — the gateway must serve `POST /v1/messages` (OpenAI-only `/v1/chat/completions` gateways need a translation layer).
+3. No plaintext key in config: set `apiKeyHelper` in `~/.claude/settings.json` to a small script that prints the key from your existing secret store.
+4. **`node` must resolve as a bare command.** The whitelist entry `Bash(node --check:*)` is a *prefix* match — if the model calls an absolute path such as `/usr/local/node-v22.11.0/bin/node`, the call is denied and the model burns every `--max-turns` retrying. Add `/usr/local/bin/node` (and `/usr/local/bin/claude`) symlinks when your runtime lives outside the default `PATH`.
+
+Example `~/.claude/settings.json` for an OpenAI-compatible gateway that also speaks Anthropic Messages:
+
+```json
+{
+  "apiKeyHelper": "/opt/mc/bin/anthropic-key.sh",
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:3425",
+    "ANTHROPIC_MODEL": "auto/deepseek-v4.1-flash",
+    "ANTHROPIC_SMALL_FAST_MODEL": "auto/deepseek-v4.1-flash",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_AUTOUPDATER": "1"
+  }
+}
+```
 
 ## Quick Start
 
