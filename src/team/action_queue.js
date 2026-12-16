@@ -1,14 +1,44 @@
-// MC-Native Dual-System ActionQueue (RRARA Acting-While-Thinking + JoyTwin Versioned Arbiter)
-//
-// - Executes batched command queues back-to-back with 0ms LLM pause between steps.
-// - Runs lightweight Mineflayer world-state hazard checks (<0.2ms) before each queued step.
-// - Prefetches the next LLM turn in the background while the final MC action is still executing.
-// - Uses monotonic intentVersion so any human interruption atomically discards stale prefetches.
+// MC-Native Dual-System ActionQueue v2
+// Combines:
+// - Acting-While-Thinking batched execution & background prefetch (RRARA + JoyTwin)
+// - Cancellable task tokens & event hooks (inspired by airi TaskExecutor + CancellationToken)
+// - Silent execution: zero public-chat progress bar spam (console diagnostics only)
 
-export class ActionQueue {
+import { EventEmitter } from 'node:events';
+
+export class CancellationToken {
+    constructor(version = 0) {
+        this.version = version;
+        this.isCancelled = false;
+        this.reason = '';
+        this._listeners = [];
+    }
+
+    cancel(reason = 'cancelled') {
+        if (this.isCancelled) return;
+        this.isCancelled = true;
+        this.reason = String(reason || 'cancelled');
+        for (const fn of this._listeners.splice(0)) {
+            try { fn(this.reason); } catch {}
+        }
+    }
+
+    onCancel(fn) {
+        if (typeof fn !== 'function') return;
+        if (this.isCancelled) {
+            try { fn(this.reason); } catch {}
+            return;
+        }
+        this._listeners.push(fn);
+    }
+}
+
+export class ActionQueue extends EventEmitter {
     constructor(agent) {
+        super();
         this.agent = agent;
         this.intentVersion = 0;
+        this.activeToken = new CancellationToken(0);
         this.prefetch = null; // { version, promise, startedAt }
         this.stats = {
             batches: 0,
@@ -17,20 +47,31 @@ export class ActionQueue {
             prefetchHits: 0,
             prefetchDiscarded: 0,
             hazardPauses: 0,
+            cancellations: 0,
         };
     }
 
     bumpVersion(reason = 'user') {
         this.intentVersion++;
+        if (this.activeToken && !this.activeToken.isCancelled) {
+            this.activeToken.cancel(reason);
+            this.stats.cancellations++;
+        }
+        this.activeToken = new CancellationToken(this.intentVersion);
         if (this.prefetch && this.prefetch.version !== this.intentVersion) {
             this.stats.prefetchDiscarded++;
             this.prefetch = null;
         }
+        this.emit('preempt', { version: this.intentVersion, reason });
         return this.intentVersion;
     }
 
     getVersion() {
         return this.intentVersion;
+    }
+
+    getToken() {
+        return this.activeToken;
     }
 
     /** Fast local System-1 Mineflayer safety check before popping the next queued step. */
@@ -45,7 +86,7 @@ export class ActionQueue {
 
     /**
      * Start background LLM prefetch while the current MC action is executing.
-     * Only one prefetch runs at a time, bound to the current intentVersion.
+     * Bound to the current intentVersion & CancellationToken.
      */
     startPrefetch(historySnapshot, teamOptions, version) {
         if (version !== this.intentVersion) return;
@@ -64,7 +105,7 @@ export class ActionQueue {
 
     /**
      * Consume a valid prefetched LLM response matching the current intentVersion.
-     * Returns null if no prefetch exists or if the version was invalidated by a player interrupt.
+     * Returns null if no prefetch exists or if invalidated by cancellation/interrupt.
      */
     async consumePrefetch(expectedVersion) {
         const slot = this.prefetch;
@@ -80,15 +121,16 @@ export class ActionQueue {
             return null;
         }
         this.stats.prefetchHits++;
+        this.emit('prefetch_hit', { version: expectedVersion, ms: out.ms });
         console.log(`[dual-sys] prefetch HIT v=${expectedVersion} (${out.ms}ms, hits=${this.stats.prefetchHits})`);
         return out.res;
     }
 
-    /** Format a concise stage progress brief if the command carries a stage label. */
-    formatStageBrief(cmd, index, total) {
-        const stage = typeof cmd?.stage === 'string' ? cmd.stage.trim() : '';
-        if (!stage) return '';
-        if (total > 1) return `[进度 ${index + 1}/${total}] ${stage}`;
-        return `[进度] ${stage}`;
+    /**
+     * Progress bar / public-chat stage spam is intentionally disabled.
+     * Returns empty string so no `[进度 X/Y]` line is ever sent to Minecraft chat.
+     */
+    formatStageBrief() {
+        return '';
     }
 }
