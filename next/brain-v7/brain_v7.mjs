@@ -512,14 +512,15 @@ class SafetyMonitor {
         const canFlee = (underAttack || (hostile && hostile.dist <= 8)) && (hp <= 16 || food <= 6) && now - this.last.flee > 10000;
         const hostilesNear = hostiles(state).filter(e => Number(e.dist) <= 6);
         const canDefend = hostile && hostile.dist <= 4 && hostile.name !== 'creeper'
-            && hp >= 6 && hostilesNear.length <= 2 && now - this.last.defend > 15000;
+            && hp >= 14 && hostilesNear.length <= 2 && now - this.last.defend > 15000;
         const canEat = food < 20 && now > this.eatBlockedUntil && (food <= 6 || hp <= 10) && now - this.last.eat > 8000;
 
         let hazard = '';
         if (canSurface) hazard = 'surface';
-        else if (canDefend) hazard = 'defend';
-        else if (canFlee && hp <= 12) hazard = 'flee';
+        // Hurt first: eat, then run. Fighting at low HP is how it died twice.
         else if (canEat) hazard = 'eat';
+        else if (canFlee && hp <= 14) hazard = 'flee';
+        else if (canDefend) hazard = 'defend';
         else if (canFlee) hazard = 'flee';
 
         if (hazard) {
@@ -567,9 +568,15 @@ class SafetyMonitor {
                 }
             } else if (kind === 'flee') {
                 this.last.flee = Date.now();
-                const res = await bus.run('move_away', { distance: 14 }, { priority: 100, timeoutMs: 30000 });
-                log(`[safety] flee: ${String(res.text || '').slice(0, 100)}`);
-                trace('safety.act', { kind, result: String(res.text || '').slice(0, 200) });
+                let res = await bus.run('move_away', { distance: 18 }, { priority: 100, timeoutMs: 25000 });
+                let text = String(res.text || '');
+                if (/goal was changed|异常|失败/i.test(text)) {
+                    await new Promise(r => setTimeout(r, 400));
+                    res = await bus.run('move_away', { distance: 18 }, { priority: 100, timeoutMs: 20000 });
+                    text = String(res.text || '');
+                }
+                log(`[safety] flee: ${text.slice(0, 100)}`);
+                trace('safety.act', { kind, result: text.slice(0, 200) });
             } else if (kind === 'defend') {
                 this.last.defend = Date.now();
                 const res = await bus.run('defend_self', { range: 9 }, { priority: 100, timeoutMs: 30000 });
