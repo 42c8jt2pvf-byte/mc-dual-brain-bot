@@ -251,6 +251,7 @@ systemctl daemon-reload && systemctl restart mc-body-mcp
 **限制**
 
 - 一次只有一个 active task；新目标会替换旧目标（没有队列/优先级）。
+- 身体层已用 `BODY_WRITER_TOKEN` 限制单一写入者；任务层还没有 mission/queue，长目标被短任务替换后不会自动恢复（见 `ARCHITECTURE-REVIEW-2026-12-17-V7.md`）。
 - 规划仍是单步/小批，复杂建造（别墅、农场全流程）需要更多领域 skill 和 blueprint 编译。
 - `store` 只按 `knownChestsSummary` 里的容器顺序尝试；没有容量建模。
 - 记忆还没有做向量检索；`buildPromptMemory` 是关键词 + 最近对话。

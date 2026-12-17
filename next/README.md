@@ -5,6 +5,7 @@
 
 - 架构说明：[../docs/ARCHITECTURE-V7.md](../docs/ARCHITECTURE-V7.md)
 - 审计报告：[../docs/ARCHITECTURE-AUDIT-2026-12-17.md](../docs/ARCHITECTURE-AUDIT-2026-12-17.md)
+- 线上复审（双话/任务链/熔炉/安全）：[../docs/ARCHITECTURE-REVIEW-2026-12-17-V7.md](../docs/ARCHITECTURE-REVIEW-2026-12-17-V7.md)
 
 ## 目录
 
