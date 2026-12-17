@@ -29,10 +29,19 @@ next/brain-v7/
 cd next/brain-v7
 npm install            # 只装 openai
 npm test               # = node --test（Node 24 自动发现 test/*.test.mjs）
+npm run conformance    # 聊天框指令本地验收（fake body + fake model，不需要 MC 服）
 ```
 
 当前 360 项离线测试全绿（160 个技能、假成功拒绝、注册表、任务状态机、e2e）。
 e2e 会起一个 fake body（MCP + SSE）和一个 fake OpenAI，不需要 Minecraft 服务器。
+
+### 聊天框指令本地验收
+
+`tools/chat_conformance.mjs` 起真实 brain 进程 + fake body + fake model，从 `/say`
+模拟游戏聊天框输入，覆盖：闲聊不建任务、状态/为什么直接答、动作建任务、
+“现在马上”立即执行并把“过来/回来/吃饭”映射成目标、“停下”取消、纠正写规则、
+任务中闲聊不替换、两玩家并发、trace 审计。2026-12-18 本地 **14/14 通过**，
+状态类延迟约 5–10ms。
 
 ## 运行
 

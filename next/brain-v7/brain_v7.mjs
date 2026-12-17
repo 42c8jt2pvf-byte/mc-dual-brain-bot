@@ -374,14 +374,18 @@ class Dialogue {
         }
         // Urgent commands bypass the dialogue queue: the player asked for it now,
         // not after the current LLM turn. Safety still preempts the body at 100.
-        if (intent.urgent && looksLikeAction(msg)) {
-            const goal = stripUrgency(msg);
-            if (goal) {
-                await this.onGoal?.(goal, sender, { urgent: true });
-                return { text: '马上。', action: 'goal' };
-            }
+        let urgentGoal = intent.urgent ? stripUrgency(msg) : '';
+        if (urgentGoal) {
+            if (/^(过来|来我|来这|跟我)/.test(urgentGoal)) urgentGoal = `走到玩家 ${sender} 身边`;
+            else if (/(回来|回家)/.test(urgentGoal)) urgentGoal = '回到基地待命';
+            else if (/(上来|上去|到地面|出水)/.test(urgentGoal)) urgentGoal = '回到地表';
+            else if (/(吃饭|吃东西|吃点)/.test(urgentGoal)) urgentGoal = '吃点东西';
         }
-        if (intent.urgent && !looksLikeAction(msg)) {
+        if (intent.urgent && urgentGoal && (looksLikeAction(urgentGoal) || /^(走到玩家|回到|吃点东西)/.test(urgentGoal))) {
+            await this.onGoal?.(urgentGoal, sender, { urgent: true });
+            return { text: '马上。', action: 'goal' };
+        }
+        if (intent.urgent && !looksLikeAction(urgentGoal || msg)) {
             return { text: '在，马上。', action: 'chat' };
         }
         // "好，我过来。" is someone else's plan, not an order to us.
@@ -429,6 +433,7 @@ class Dialogue {
             '只有玩家明确要求你去做一件事时，才调用 start_task；评价、感慨、陈述（例如“挖矿还是如此硬核”）不要调用工具，正常聊天。',
             '玩家说“我要附魔台/帮我做个箱子/给我弄把铁镐/先把手头的矿挖完”这类具体 MC 请求，就是明确任务，必须调用 start_task，不要只回“嗯，我在”。',
             '玩家说“先做手头的 X/继续 X”时，start_task 的 goal 直接写“继续X”，不要改去做别的事；不确定就调 get_status 看当前任务。',
+            '只根据最后一条玩家消息判断要不要 start_task；最近对话只是上下文，里面的旧指令不能重复执行。',
             '玩家纠正你的做法（例如“不要隔空挖”“挖完捡起来”“说话短点”）时，必须调用 remember_rule 记下来，并立刻按新规矩做。',
             '玩家让你写新插件/修自己，或现有技能反复失败且确实缺能力时，用 write_plugin/fix_self；派发后只能说“在写了”，插件没出现在列表前不许说能用。',
             '不要回答“我没有手/我发不出去/我做不到”。玩家明确说停/取消时才调用 stop_task。',
