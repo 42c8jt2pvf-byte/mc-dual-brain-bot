@@ -29,7 +29,14 @@ export async function run(bot, params = {}, ctx = {}) {
 | `vehicle` | 船/矿车/马/猪/炽足兽的放置、上载具、短途驾驶、下马 | `{kind, action, x,y,z}` |
 | `portal` | 走进下界门/末地门并等待维度切换 | `{kind, x,y,z}` |
 
-## 部署（未自动执行）
+## 部署记录
+
+2026-12-17 23:11 已部署到百度机：6 个插件文件复制到
+`/opt/mc/mindcraft/plugins/library/`，registry 合并为 10 个插件（保留原有 4 个），
+body 未重启，`/plugins` 已能看到全部 10 个；插件模块在服务器环境 `import()` 通过。
+备份：`registry.json.bak-20261217-231003`。
+
+以下命令保留作回滚/复现参考。
 
 ```bash
 # 1. 复制插件文件（不要覆盖服务器现有 registry）

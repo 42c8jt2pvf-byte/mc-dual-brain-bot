@@ -121,9 +121,14 @@ node --test test/*.test.mjs
 覆盖：技能注册表完整性、旧技能 id 兼容、fake body 的端到端任务、
 各族技能的正常路径/前置拒绝/假成功拒绝。
 
-## 8. 部署边界
+## 8. 上线记录
 
-本目录只改大脑。body、热加载插件目录、生产 `systemd` 单元都不动。
-上线需要把 `skills/` 与 `skills.mjs` 同步到 `/opt/mc/brain-v7/` 并重启
-`mc-brain-v7`；重启前先跑本地测试，重启后按
-`get_state → 一个小任务 → /trace` 复核。未部署前不影响线上。
+2026-12-17 23:11 已上线到百度机：
+
+- 备份：`/opt/mc/brain-v7/backups/skills-20261217-231003/`（旧 43 技能版）、
+  `/opt/mc/mindcraft/plugins/library/registry.json.bak-20261217-231003`。
+- 同步 `skills/`、`skills.mjs`、`skill_library.mjs`，服务器 import 校验 160 个技能。
+- 重启 `mc-brain-v7`（body 不断线），健康检查通过，插件目录 10 个。
+- 实机只读验证：/say 状态回复正常；/goal 执行 `hunger_manage` 并 `task.done`。
+- 6 个新插件已放入 `plugins/library/` 并合并 registry，body 未重启（热加载）。
+  GUI/载具类动作仍需游戏内逐个实测。
