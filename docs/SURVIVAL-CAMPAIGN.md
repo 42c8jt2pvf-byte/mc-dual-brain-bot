@@ -42,7 +42,7 @@ curl -s http://127.0.0.1:38769/status | jq .campaign
 |---|---|---|
 | `first_night` | 天黑/黄昏时建临时避难所或挖洞封口 | 经历夜晚后到白天且存活；死亡会作废 |
 | `food` | 收集/烤熟 8 个食物 | 背包食物 ≥8 |
-| `wood` | 砍 16 个原木，做工作台/木工具 | 原木 ≥16 |
+| `wood` | 先查基地箱子；不够就扫描/走出去找任意原木，砍 8 个，做工作台/木工具 | 原木 ≥8 |
 | `stone` | 挖 32 圆石，做石镐/石剑 | 圆石 ≥32 + 石镐 + 石剑 |
 | `iron` | 挖铁、烧 9 个铁锭，做铁镐/铁剑/盾 | 铁锭 ≥9 + 铁镐 + 铁剑或盾 |
 | `diamond` | Y=-58 分支挖 3 钻石，做钻石镐 | 钻石 ≥3 + 钻石镐 |
@@ -78,7 +78,22 @@ node --test
 测试覆盖：空背包从食物开始、背包证据推进科技树、第一晚/死亡、blocked 不被执行、
 失败三次退避并 block、任务成功但状态未达成的循环上限、重启后 cursor 恢复。
 
-## 6. 部署边界
+## 6. 执行规划器：服务器 Claude Code
+
+`CAMPAIGN_CLAUDE=1` 时，只有 `owner=campaign:*` 的任务交给服务器上的 Claude Code：
+
+```text
+campaign milestone
+  -> claude -p "<state + skill catalog>" --max-turns 1 --output-format json --allowedTools ""
+  -> 解析 result 里的 1-5 步 JSON
+  -> schema 校验（非法技能/参数直接丢弃）
+  -> TaskRunner 执行 + 世界状态验收
+```
+
+Claude Code 不直接拿 body/RCON 权限，只产出计划；执行仍由 TaskRunner 和类型化技能完成。Claude 调用失败、超时或返回无效计划时回退到原来的 OpenAI-compatible planner。当前生产已在
+`/etc/systemd/system/mc-brain-v7.service.d/70-campaign-claude.conf` 开启。
+
+## 7. 部署边界
 
 - 先在**自己的私服/白名单测试服**开；公开服是否允许 bot 要先看服务器规则。
 - 当前 body 仍是 Mineflayer，不是 GT/Forge 客户端；GT Modern 路线已冻结。
