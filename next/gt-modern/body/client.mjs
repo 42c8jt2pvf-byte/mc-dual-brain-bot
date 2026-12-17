@@ -40,6 +40,20 @@ export class BodyClientError extends Error {
 
 export const isTerminalJobStatus = (status) => TERMINAL_STATUSES.has(status);
 
+function canonicalJson(value) {
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+    if (value && typeof value === 'object') {
+        const keys = Object.keys(value).sort();
+        return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
+    }
+    return JSON.stringify(value ?? null);
+}
+
+// Contract §7.2 hashes {kind,args}. `expect`/`timeoutMs` are advisory and may
+// legitimately differ on a resumed step, so they must not turn a duplicate id
+// into a conflict.
+const actionKey = (action) => canonicalJson({ kind: action.kind, args: action.args ?? null });
+
 function parseSseFrame(text) {
     const dataLines = [];
     let event = 'message';
@@ -180,7 +194,7 @@ export class BodyClient {
         if (errors.length) {
             throw new BodyClientError('invalid_action', `act rejected locally: ${errors.join('; ')}`);
         }
-        const actionJson = JSON.stringify(action);
+        const actionJson = actionKey(action);
         const cached = this.#cache.get(action.id);
         if (cached) {
             if (cached.actionJson !== actionJson) {
@@ -302,7 +316,7 @@ export class BodyClient {
         let job = this.#readJob(raw?.job ?? raw, 'POST /chat');
         job = await this.#settle(job, { wait, deadline: Date.now() + requestTimeout });
         if (typeof id === 'string' && id.length > 0) {
-            this.#cache.set(actionId, { actionJson: JSON.stringify(probe), promise: Promise.resolve(job) });
+            this.#cache.set(actionId, { actionJson: actionKey(probe), promise: Promise.resolve(job) });
         }
         return job;
     }

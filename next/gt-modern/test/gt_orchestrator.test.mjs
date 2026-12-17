@@ -172,6 +172,9 @@ test('a no-op body cannot pass any authoritative world action', async () => {
         ['attack', { entity_name: 'zombie' }],
         ['use_item', { item: 'minecraft:bread' }],
         ['equip', { item: 'minecraft:iron_sword' }],
+        ['gui_click', { label: 'start' }],
+        ['gui_key', { key: 'E' }],
+        ['gui_type', { text: '1' }],
     ];
     for (const [action, args] of cases) {
         const q = new GTOrchestrator({ body: mkBody(), pack });

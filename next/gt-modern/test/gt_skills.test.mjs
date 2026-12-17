@@ -510,6 +510,22 @@ test('gt_extract takes the output into the player inventory', async () => {
     }
 });
 
+test('gt_extract takes an exact partial amount and returns the remainder', async () => {
+    const world = openMachineWorld({ machineSlots: [null, { id: 'gtceu:crushed_copper_ore', count: 4 }] });
+    const ctx = makeCtx(world);
+    const args = { position: { ...P }, slot: 1, count: 1 };
+    const skill = skillByName('gt_extract');
+    const before = await ctx.state();
+    const result = await skill.run(ctx, args, {});
+    assert.equal(result.ok, true, result.reason);
+    const after = await ctx.state();
+    const verdict = skill.verify(before, after, args, result);
+    assert.equal(verdict.ok, true, verdict.reason);
+    assert.equal(entryOf(world, 1).item.count, 3);
+    assert.equal(entryOf(world, 36).item.count, 1);
+    assert.equal(world.acts.length, 3);
+});
+
 test('gt_extract refuses an empty output slot', async () => {
     const world = openMachineWorld();
     const ctx = makeCtx(world);
@@ -570,6 +586,19 @@ test('gt_craft refuses a machine with an empty energy buffer', async () => {
     const result = await skillByName('gt_craft').run(ctx, { recipeId: recipe.id, count: 1, position: { ...P } }, {});
     assert.equal(result.ok, false);
     assert.match(result.reason, /供电|能量/);
+});
+
+test('gt_wait fails closed when only body state has a machine (no Pack)', async () => {
+    const world = makeWorld({ machines: [makeMachine({ progress: 200, maxProgress: 200 })] });
+    const ctx = makeCtx(world);
+    ctx.pack = {}; // body state still contains a machine, but it is not authority
+    const args = { position: { ...P }, timeoutMs: 1000, until: 'progress_complete' };
+    const before = await ctx.state();
+    const result = await skillByName('gt_wait').run(ctx, args, {});
+    assert.equal(result.ok, false);
+    const verdict = skillByName('gt_wait').verify(before, await ctx.state(), args, result);
+    assert.equal(verdict.ok, false);
+    assert.ok(verdict.checks.some((c) => c.source === 'pack' && !c.ok));
 });
 
 // --- wait ------------------------------------------------------------------

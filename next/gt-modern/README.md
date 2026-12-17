@@ -69,6 +69,10 @@ GTM Pack (Forge 1.20.1 服务端只读 mod)
 - 回读：机器 TE 的 EU/进度/输入输出槽（Pack）、玩家背包增量（Pack `/players`）、方块状态三者一致。
 - 负测：材料不足必须拒绝；电压不足必须停机；不能凭空出现产物；不能 OP/创造。
 
+**M1 权威动作边界**：`mine/place/craft/container_click/container_close/goto/sleep/baritone/drop/pickup`
+有 pack/server 前后态证据；`attack/use_item/equip` 在 Pack 没有实体血量/装备槽/物品效果端点前
+**直接 fail-closed**，不会用 body 自报冒充成功。加这些端点后再放开。
+
 ## 工作流（互不重叠）
 
 | 工作流 | 目录 | 产出 |
@@ -87,18 +91,19 @@ GTM Pack (Forge 1.20.1 服务端只读 mod)
 | 模块 | 文件 | 测试 |
 |---|---|---|
 | 契约 | `contract/CONTRACT.md`、`contract/v1/types.mjs` | 15/15 |
-| 长任务队列 | `brain/mission_queue.mjs` | 19/19 |
+| 长任务队列 | `brain/mission_queue.mjs` | 21/21 |
 | 配方 DAG | `brain/gt_planner.mjs` | 20/20 |
-| GT 技能 | `brain/gt_skills.mjs` | 35/35 |
+| GT 技能 | `brain/gt_skills.mjs` | 37/37 |
 | 编排器 | `brain/gt_orchestrator.mjs` | 10/10 |
 | Body 客户端 + 模拟器 | `body/client.mjs`、`body/simulator.mjs`、`body/adapter.mjs` | 18/18 |
 | Pack 只读客户端 | `pack/client.mjs`、`pack/snapshot.mjs` | 24/24 |
-| 第一台机器 E2E（模拟） | `test/first_machine_sim.test.mjs` | 1/1 |
+| 第一台机器 E2E（模拟） | `test/first_machine_sim.test.mjs` | 2/2 |
 | 第一台机器 E2E（真 PackClient） | `test/first_machine_packclient.test.mjs` | 1/1 |
 | 编排器 + 真 PackClient E2E | `test/orchestrator_packclient.test.mjs` | 1/1 |
 | 规划器 → gt_craft → 机器 E2E | `test/planner_to_machine_sim.test.mjs` | 1/1 |
 
-合计 `node --test` **146/146 通过**。这些是**离线契约/模拟测试**，不是
+合计 `node --test` **151/151 通过**（150 个断言用例 + `test/fixtures/machine-sim.mjs`
+被 runner 计入的一个文件级条目）。这些是**离线契约/模拟测试**，不是
 真实 GT Modern 服上的验收；`mods/` 目前是集成规格，尚未编译/进服。
 第一台机器 E2E 用的是 `createSimulator` + 一个由模拟器状态驱动的假 Pack；真实 GTCEu
 的槽位、GUI、TE 字段仍需在 M0 环境里钉死。
@@ -116,6 +121,9 @@ GTM Pack (Forge 1.20.1 服务端只读 mod)
 - 编排器对 mine/place/craft/container_click/goto/sleep/baritone/drop/pickup 做
   before/after 语义比较；attack/use_item/equip 在 M1 直接 fail-closed；
 - 加 `stepBusy` 锁和稳定 action id；`completeStep/failStep` 返回 null 时判 `stale_generation`；
+- 技能内部 job id 由 `mission.id + cursor + step + 序号` 派生，pause/resume 重试会命中
+  body 的幂等表而不是重放点击；BodyClient 与服务端/模拟器都按 `{kind,args}` 判重，
+  `expect/timeoutMs` 变化不会把同一动作误判成冲突，id 相同但参数不同则明确拒绝；
 - `gt_craft` 机器路径校验机器身份与供电；planner 允许 vanilla 0 EU 配方；
 - PackClient 校验 `/players` 返回名字；模拟器支持右键单件 pickup，部分插入改为
   “取整栈 → 右键 N 次 → 放回余量”；

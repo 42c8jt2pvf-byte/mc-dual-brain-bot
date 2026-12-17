@@ -19,6 +19,7 @@ export const MISSION_PRIORITY = Object.freeze({
 const WORLD_ACTIONS = new Set([
     'mine', 'place', 'use_block', 'use_item', 'attack', 'equip', 'drop', 'pickup',
     'sleep', 'craft', 'container_click', 'container_close', 'baritone', 'goto',
+    'gui_click', 'gui_key', 'gui_type',
 ]);
 
 // GT skills that change the world/container must satisfy the same authoritative
@@ -35,6 +36,17 @@ const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallb
 const pos = (p) => (isObj(p) ? { x: num(p.x), y: num(p.y), z: num(p.z) } : null);
 const samePos = (a, b) => Boolean(a && b && a.x === b.x && a.y === b.y && a.z === b.z);
 const dist = (a, b) => (a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) : Infinity);
+const fmtPos = (p) => (p ? `(${p.x},${p.y},${p.z})` : '(?)');
+
+function containerMatches(container, target) {
+    if (!container || !target) return false;
+    if (samePos(container.position, target)) return true;
+    const id = String(container.id || '');
+    const at = id.lastIndexOf('@');
+    if (at < 0) return false;
+    const [x, y, z] = id.slice(at + 1).split(',').map(Number);
+    return samePos({ x, y, z }, target);
+}
 
 function invCount(player, itemId) {
     let total = 0;
@@ -107,6 +119,20 @@ function actionIdFor(mission, step) {
     for (let i = 0; i < raw.length; i++) hash = ((hash * 33) ^ raw.charCodeAt(i)) >>> 0;
     const safe = `${mission.id}_${mission.cursor}_${step.action}_${hash.toString(36)}`.replace(/[^a-zA-Z0-9_-]/g, '_');
     return `act_${safe}`.slice(0, 80);
+}
+
+// Job id for actions submitted by a typed skill. It is derived only from the
+// mission/step identity and the per-run sequence, so a pause/resume retry
+// produces the same ids and the body's idempotency table answers with the
+// original job instead of executing the click a second time. Generation is
+// deliberately excluded: resume bumps it, and the point is to match the
+// already-executed prefix.
+function stepJobId(mission, step, kind, seq) {
+    const raw = `${mission.id}:${mission.cursor}:${step.skill || step.action}:${kind}:${seq}`;
+    let hash = 5381;
+    for (let i = 0; i < raw.length; i++) hash = ((hash * 33) ^ raw.charCodeAt(i)) >>> 0;
+    const safe = `${mission.id}_${mission.cursor}_${kind}_${seq}_${hash.toString(36)}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+    return `job_${safe}`.slice(0, 80);
 }
 
 export class GTOrchestrator {
@@ -248,7 +274,7 @@ export class GTOrchestrator {
         const pre = skill.precheck?.(before, args);
         if (pre) return { ok: false, code: 'precheck', reason: String(pre), checks: [check('precheck', false, 'body', pre)] };
 
-        const ctx = this.context();
+        const ctx = this.context(mission, step);
         let result;
         try {
             result = await skill.run(ctx, args, { signal });
@@ -279,6 +305,12 @@ export class GTOrchestrator {
         const kind = step.action;
         if (!kind || kind.startsWith('unresolved_')) {
             return { ok: false, code: 'unresolved_step', reason: step.expect || '计划步骤没有可执行目标', checks: [] };
+        }
+        // These need Pack endpoints that M1 does not have (entity health, equipment,
+        // item effects, GUI/config readback). Refuse before dispatching a physical
+        // action instead of executing and then failing acceptance.
+        if (['attack', 'use_item', 'equip', 'gui_click', 'gui_key', 'gui_type'].includes(kind)) {
+            return { ok: false, code: 'unsupported_m1', reason: `${kind} 在 M1 没有 Pack 权威回读，拒绝派发`, checks: [] };
         }
         const args = isObj(step.args) ? step.args : {};
         const action = { schemaVersion: SCHEMA_VERSION, id: actionIdFor(mission, step), kind, args, timeoutMs: step.timeoutMs || 60000, expect: step.expect };
@@ -314,12 +346,25 @@ export class GTOrchestrator {
         };
     }
 
-    context() {
+    context(mission = null, step = null) {
+        let seq = 0;
         return {
             state: () => this.safeState(),
             body: this.body,
             pack: this.pack,
             sleep: (ms) => new Promise((r) => setTimeout(r, Math.max(0, Number(ms) || 0))),
+            mission: mission ? { id: mission.id, cursor: mission.cursor, generation: mission.generation } : null,
+            // Stable for one (mission, cursor, step) and reset on every run.
+            // A resumed step therefore reuses the already-issued ids first and
+            // only gets fresh ids for actions it never submitted.
+            nextJobId: (kind = 'act') => {
+                if (!mission || !step) {
+                    seq += 1;
+                    return `job_adhoc_${Date.now().toString(36)}_${seq}`;
+                }
+                seq += 1;
+                return stepJobId(mission, step, kind, seq);
+            },
         };
     }
 
@@ -404,13 +449,20 @@ export class GTOrchestrator {
         if (kind === 'chat') checks.push(check('chat_sent', jobDone(job), 'body', '公屏消息已发送'));
         if (kind === 'use_block') {
             const opened = (job?.evidence?.checks || []).some((c) => c?.ok === true && /menu|container/i.test(String(c?.name || '')));
+            const target = pos(args?.position);
+            const container = after?.container;
+            const stateMatch = Boolean(container?.session) && containerMatches(container, target);
             checks.push(check('container_opened', jobDone(job) && opened, 'body',
                 opened ? 'body 报告菜单/容器已打开' : 'body 没有菜单/容器打开证据'));
+            checks.push(check('container_state', stateMatch, 'body',
+                stateMatch ? `after.container 对应 ${fmtPos(target)} session=${container.session}` : 'after.container 与目标坐标/session 不一致'));
         }
         if (kind === 'container_close') {
             const closed = (job?.evidence?.checks || []).some((c) => c?.ok === true && /close|closed|menu/i.test(String(c?.name || '')));
             checks.push(check('container_closed', jobDone(job) && closed, 'body',
                 closed ? 'body 报告菜单已关闭' : 'body 没有菜单关闭证据'));
+            checks.push(check('container_closed_state', Boolean(before?.container) && after?.container === null, 'body',
+                before?.container && after?.container === null ? 'after.container 已清空' : 'before/after 容器状态不支持“关闭”'));
         }
         return checks;
     }
@@ -445,9 +497,11 @@ export class GTOrchestrator {
                 const blockAfter = await this.packBlock(dimension, position);
                 checks.push(check('pack_block_before', Boolean(blockBefore?.id), 'pack', `服务端动作前方块 ${blockBefore?.id || '不可读'}`));
                 if (kind === 'mine') {
+                    checks.push(check('pack_block_before_solid', Boolean(blockBefore?.id) && blockBefore.id !== 'minecraft:air', 'pack', `服务端动作前方块 ${blockBefore?.id || '不可读'}`));
                     checks.push(check('pack_block_air', blockAfter?.id === 'minecraft:air', 'pack', `服务端方块 ${blockAfter?.id}`));
                 }
                 if (kind === 'place') {
+                    checks.push(check('pack_block_before_air', blockBefore?.id === 'minecraft:air', 'pack', `服务端动作前方块 ${blockBefore?.id || '不可读'}`));
                     checks.push(check('pack_block_present', blockAfter?.id && blockAfter.id !== 'minecraft:air', 'pack', `服务端方块 ${blockAfter?.id}`));
                     checks.push(playerInventoryCheck('place', beforePlayer, playerAfter, args?.item, -1));
                 }
@@ -531,8 +585,16 @@ export class GTOrchestrator {
             const p0 = pos(beforePlayer?.position);
             const p1 = pos(playerAfter?.position);
             const stop = args?.command === 'stop' || args?.command === 'cancel';
-            checks.push(check('pack_position', stop ? Boolean(p1) : Boolean(p0 && p1 && dist(p0, p1) > 0.5), 'pack',
-                stop ? 'Baritone 停止，位置可读' : `服务端位置移动 ${dist(p0, p1).toFixed(1)} 格`));
+            if (args?.command === 'mine') {
+                checks.push(check('pack_baritone_mine', invTotal(playerAfter) > invTotal(beforePlayer), 'pack',
+                    `服务端背包总数 ${invTotal(beforePlayer)}->${invTotal(playerAfter)}（采集应有增量）`));
+            } else if (args?.command === 'build') {
+                checks.push(check('pack_baritone_build', invTotal(playerAfter) < invTotal(beforePlayer), 'pack',
+                    `服务端背包总数 ${invTotal(beforePlayer)}->${invTotal(playerAfter)}（建造应有消耗）`));
+            } else {
+                checks.push(check('pack_position', stop ? Boolean(p1) : Boolean(p0 && p1 && dist(p0, p1) > 0.5), 'pack',
+                    stop ? 'Baritone 停止，位置可读' : `服务端位置移动 ${dist(p0, p1).toFixed(1)} 格`));
+            }
         }
 
         if (kind === 'drop') {
@@ -553,6 +615,9 @@ export class GTOrchestrator {
         if (kind === 'equip') {
             checks.push(check('pack_equipment', false, 'pack', 'M1 Pack 没有装备槽接口，equip 不能做权威验收'));
         }
+        if (kind === 'gui_click' || kind === 'gui_key' || kind === 'gui_type') {
+            checks.push(check('pack_gui_state', false, 'pack', 'M1 Pack 没有 GUI/机器配置回读，GUI 操作不能做权威验收'));
+        }
 
         return checks;
     }
@@ -569,10 +634,9 @@ export class GTOrchestrator {
             const shapeErrors = validateMachine(machine);
             if (shapeErrors.length) return [check('pack_machine', false, 'pack', `机器数据不合格：${shapeErrors[0]}`)];
             const checks = [check('pack_machine', true, 'pack', `机器 ${machine.id} tier=${machine.tier}`)];
-            if (step.skill === 'gt_wait') {
-                checks.push(check('machine_progress', num(machine.maxProgress) > 0 && num(machine.progress) >= num(machine.maxProgress), 'pack',
-                    `进度 ${machine.progress}/${machine.maxProgress}`));
-            }
+            // Do not re-check progress here: a real GT machine may reset progress to 0
+            // immediately after completing. The gt_wait skill's own verify is the
+            // evidence that the polled transition happened.
             if (step.skill === 'gt_extract') checks.push(check('machine_output', Array.isArray(machine.outputs) && machine.outputs.length > 0, 'pack', '输出槽可读'));
             if (step.skill === 'gt_insert') checks.push(check('machine_input', Array.isArray(machine.inputs) && machine.inputs.length > 0, 'pack', '输入槽可读'));
             if (result?.proofAfter?.source === 'pack' && result?.proofAfter?.machine) {

@@ -1073,9 +1073,30 @@ export async function createSimulator(options = {}) {
         };
     }
 
+    function canonicalJson(value) {
+        if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+        if (value && typeof value === 'object') {
+            const keys = Object.keys(value).sort();
+            return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
+        }
+        return JSON.stringify(value ?? null);
+    }
+
+    // Contract §7.2: the idempotency key is the id, but a reused id with a
+    // different kind/args is a conflict, not a replay. Comparing argsHash stops
+    // a resumed step from silently receiving the result of a different click.
+    function argsHashOf(record) {
+        return 'sha256:' + createHash('sha256')
+            .update(canonicalJson({ kind: record.kind, args: record.args ?? null }))
+            .digest('hex');
+    }
+
     function submit(action) {
         const existing = jobs.get(action.id);
         if (existing) {
+            if (argsHashOf(existing) !== argsHashOf(action)) {
+                throw new HttpError(400, 'invalid_args', `job ${action.id} already exists with different kind/args; refusing to replay`);
+            }
             existing.duplicates = (existing.duplicates ?? 0) + 1;
             emitJob(existing);
             try {

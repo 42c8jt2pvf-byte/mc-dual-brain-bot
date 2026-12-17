@@ -16,6 +16,7 @@
 
 import {
     SCHEMA_VERSION, validateBlock, validateMachine, validatePlayerAuthority, validateServer, validateWorld,
+    validateRecipe, validateQuest,
 } from '../contract/v1/types.mjs';
 
 /** Only GET is ever used. Keeping the verb in one place proves the read-only property. */
@@ -216,10 +217,11 @@ export class PackClient {
         return this.#request('/recipes', query);
     }
 
-    /** GET /recipe/{id} — returns the bare recipe payload (envelope stays internal). */
+    /** GET /recipe/{id} — returns the bare recipe payload with envelope fields filled in. */
     async recipe(id) {
         const body = await this.#request(`/recipe/${segmentId(id, 'recipe')}`);
-        return isObj(body.recipe) ? body.recipe : body;
+        const payload = isObj(body.recipe) ? body.recipe : body;
+        return this.#assertPayload(payload, body, validateRecipe, '/recipe', 'recipe');
     }
 
     /** GET /machines?dimension=&radius=&x=&y=&z= — every entry must satisfy validateMachine. */
@@ -228,9 +230,8 @@ export class PackClient {
         if (!Array.isArray(body.machines)) {
             throw new PackError('bad_response', 'machines reply must carry machines[]: GET /machines', { path: '/machines' });
         }
-        body.machines.forEach((machine, index) => {
-            this.#assertPayload(machine, body, validateMachine, `/machines[${index}]`, 'machine');
-        });
+        body.machines = body.machines.map((machine, index) =>
+            this.#assertPayload(machine, body, validateMachine, `/machines[${index}]`, 'machine'));
         return body;
     }
 
@@ -238,16 +239,14 @@ export class PackClient {
     async machine(pos) {
         const body = await this.#request('/machine', positionQuery(pos, 'machine(pos)'));
         const payload = isObj(body.machine) ? body.machine : body;
-        this.#assertPayload(payload, body, validateMachine, '/machine', 'machine');
-        return payload;
+        return this.#assertPayload(payload, body, validateMachine, '/machine', 'machine');
     }
 
     /** GET /block?dimension=&x=&y=&z= — returns the bare block payload (mine/place acceptance, §3.2). */
     async block(pos) {
         const body = await this.#request('/block', positionQuery(pos, 'block(pos)'));
         const payload = isObj(body.block) ? body.block : body;
-        this.#assertPayload(payload, body, validateBlock, '/block', 'block');
-        return payload;
+        return this.#assertPayload(payload, body, validateBlock, '/block', 'block');
     }
 
     /** GET /blocks?dimension=&radius=&x=&y=&z= — authoritative block list, each entry validated. */
@@ -256,9 +255,8 @@ export class PackClient {
         if (!Array.isArray(body.blocks)) {
             throw new PackError('bad_response', 'blocks reply must carry blocks[]: GET /blocks', { path: '/blocks' });
         }
-        body.blocks.forEach((block, index) => {
-            this.#assertPayload(block, body, validateBlock, `/blocks[${index}]`, 'block');
-        });
+        body.blocks = body.blocks.map((block, index) =>
+            this.#assertPayload(block, body, validateBlock, `/blocks[${index}]`, 'block'));
         return body;
     }
 
@@ -307,10 +305,11 @@ export class PackClient {
         return this.#request('/quests');
     }
 
-    /** GET /quest/{id} — returns the bare quest payload. */
+    /** GET /quest/{id} — returns the bare quest payload with envelope fields filled in. */
     async quest(id) {
         const body = await this.#request(`/quest/${segmentId(id, 'quest')}`);
-        return isObj(body.quest) ? body.quest : body;
+        const payload = isObj(body.quest) ? body.quest : body;
+        return this.#assertPayload(payload, body, validateQuest, '/quest', 'quest');
     }
 
     /** GET /coverage — per-provider declared coverage plus reason codes. */
@@ -396,7 +395,7 @@ export class PackClient {
 
     #assertPayload(value, envelope, validator, path, label) {
         // A packed `{machine: ...}`/`{block: ...}` or a bare object both work; schemaVersion
-        // and fingerprint may live on the envelope, so they are inherited before validation.
+        // and fingerprint may live on the envelope, so they are inherited and returned.
         const payload = {
             schemaVersion: value?.schemaVersion ?? envelope.schemaVersion,
             fingerprint: value?.fingerprint ?? envelope.fingerprint,
@@ -406,5 +405,6 @@ export class PackClient {
         if (errors.length) {
             throw new PackError('bad_response', `${label} payload invalid at ${path}: ${errors.join('; ')}`, { path });
         }
+        return payload;
     }
 }

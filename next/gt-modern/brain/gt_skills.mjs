@@ -495,9 +495,13 @@ export async function submitAction(ctx, kind, args, opts = {}) {
     if (opts.signal?.aborted) {
         return { ok: false, action: null, code: 'cancelled', reason: '已取消，未提交动作' };
     }
+    // The orchestrator injects a stable id per (mission, cursor, step, sequence)
+    // so a pause/resume retry hits the body's idempotency table instead of
+    // replaying clicks. Standalone skill use keeps the time-based id.
+    const id = typeof ctx?.nextJobId === 'function' ? ctx.nextJobId(kind) : createJobId(kind);
     const action = {
         schemaVersion: SCHEMA_VERSION,
-        id: createJobId(kind),
+        id,
         kind,
         args,
         timeoutMs: opts.timeoutMs ?? 30000,
@@ -952,10 +956,14 @@ async function runExtract(ctx, args, { signal } = {}) {
     const clicks = [];
     if (Number(args.count) === stack) {
         clicks.push({ slot: args.slot, clickType: 'pickup', button: CLICK_LEFT });
+        clicks.push({ slot: destination, clickType: 'pickup', button: CLICK_LEFT });
     } else {
-        clicks.push({ slot: args.slot, clickType: 'pickup', button: CLICK_RIGHT, times: Number(args.count) });
+        // Take the whole stack, right-click `count` items into the destination,
+        // then put the remainder back into the source slot.
+        clicks.push({ slot: args.slot, clickType: 'pickup', button: CLICK_LEFT });
+        clicks.push({ slot: destination, clickType: 'pickup', button: CLICK_RIGHT, times: Number(args.count) });
+        clicks.push({ slot: args.slot, clickType: 'pickup', button: CLICK_LEFT });
     }
-    clicks.push({ slot: destination, clickType: 'pickup', button: CLICK_LEFT });
 
     const ref = { id: target.item.id, nbtHash: target.item.nbtHash ?? null };
     result.clicks = clicks;

@@ -145,7 +145,13 @@ function normalizeRestoredMission(raw, position) {
         if (!isPlainObject(step)) bad(`steps[${index}] must be an object`);
         if (step.index !== index) bad(`steps[${index}].index must be ${index}`);
         if (!STEP_STATUS_SET.has(step.status)) bad(`steps[${index}].status is invalid`);
+        if (index < mission.cursor && step.status !== 'done') bad(`steps[${index}] before cursor must be done`);
+        if (index > mission.cursor && step.status !== 'pending') bad(`steps[${index}] after cursor must be pending`);
     });
+    if (mission.status === 'running' && mission.cursor < mission.steps.length
+        && mission.steps[mission.cursor]?.status !== 'pending') {
+        bad('a running mission must point at a pending step');
+    }
     if (!Array.isArray(mission.history)) bad('history must be an array');
     if (mission.parentId !== null && (typeof mission.parentId !== 'string' || !mission.parentId)) {
         bad('parentId must be null or a non-empty string');
@@ -365,6 +371,14 @@ export class MissionQueue {
             if (mission.status === 'running') running += 1;
         }
         if (running > 1) throw new TypeError('snapshot has more than one running mission');
+        let maxId = 0;
+        for (const mission of missions.values()) {
+            const match = /^mission_(\d+)$/.exec(mission.id);
+            if (match) maxId = Math.max(maxId, Number(match[1]));
+        }
+        if (!Number.isInteger(snapshot.nextId) || snapshot.nextId <= maxId) {
+            throw new TypeError(`snapshot.nextId must be an integer greater than the largest mission id (${maxId})`);
+        }
         for (const mission of missions.values()) {
             if (!isTerminal(mission.status)) mission.generation += 1;
         }

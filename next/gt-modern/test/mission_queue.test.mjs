@@ -406,6 +406,22 @@ test('enqueue validates its input', () => {
     assert.deepEqual(q.list(), []);
 });
 
+test('restore rejects a cursor that would re-run a completed step', () => {
+    const q = new MissionQueue();
+    q.enqueue({ goal: 'rollback', steps: [step('a'), step('b')] });
+    const snap = q.snapshot();
+    snap.missions[0].cursor = 1; // step 0 is still pending
+    assert.throws(() => new MissionQueue().restore(snap), /before cursor must be done/);
+});
+
+test('restore rejects a nextId that would collide with an existing mission', () => {
+    const q = new MissionQueue();
+    q.enqueue({ goal: 'id', steps: [step('a')] });
+    const snap = q.snapshot();
+    snap.nextId = 1;
+    assert.throws(() => new MissionQueue().restore(snap), /nextId/);
+});
+
 test('statuses stay within the documented set and at most one mission runs', () => {
     const q = new MissionQueue();
     const check = () => {

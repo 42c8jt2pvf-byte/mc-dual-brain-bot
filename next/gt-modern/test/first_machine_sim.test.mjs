@@ -108,3 +108,84 @@ test('first machine: open → insert → wait → extract with Pack/body evidenc
     assert.ok(!output || output.empty, 'machine output slot should be empty after extraction');
     assert.ok(out.checks.some((c) => c.source === 'pack' && c.ok), 'step 1 needs pack evidence');
 });
+
+test('pause/resume does not replay an in-flight skill step (stable job ids)', async (t) => {
+    const sim = await createSimulator({
+        token: TOKEN,
+        initialState: {
+            username: 'DaFeiYu',
+            position: { x: 0, y: 64, z: 0 },
+            blocks: [{ position: POS, id: 'gtceu:lv_macerator' }],
+            containers: {
+                '1,64,0': { type: 'gtceu:lv_macerator', title: 'LV Macerator', items: [] },
+            },
+            inventory: [
+                { slot: 0, item: item('minecraft:iron_pickaxe', 1) },
+                { slot: 9, item: item('gtceu:raw_copper', 8) },
+            ],
+        },
+    });
+    t.after(() => sim.close());
+    const body = new BodyAdapter(new BodyClient({ url: sim.url, token: TOKEN }));
+    const pack = fakePack(sim);
+    const q = new GTOrchestrator({ body, pack });
+    const enq = q.enqueueGoal('暂停恢复不重放', {
+        steps: [
+            { skill: 'gt_open_machine', args: { position: POS }, expect: '打开磨粉机' },
+            { skill: 'gt_insert', args: { position: POS, slot: 0, item: 'gtceu:raw_copper', count: 4 }, expect: '放入 4 个粗铜' },
+        ],
+    });
+    assert.equal(enq.ok, true, enq.reason);
+    const missionId = enq.mission.id;
+
+    // Pause while the insert is in flight: the first click has already been
+    // accepted. The skill still finishes its remaining clicks, but the queue
+    // must reject the result because the mission is no longer running.
+    let paused = false;
+    const seenClicks = [];
+    const originalAct = body.act.bind(body);
+    body.act = async (action) => {
+        if (action.kind === 'container_click') seenClicks.push({ id: action.id, args: action.args });
+        const res = await originalAct(action);
+        if (!paused && action.kind === 'container_click' && q.queue.get(missionId)?.cursor === 1) {
+            paused = true;
+            q.queue.pause(missionId, 'test pause');
+        }
+        return res;
+    };
+
+    const open = await q.runOnce();
+    assert.equal(open.ok, true, open.reason);
+    const interrupted = await q.runOnce();
+    assert.equal(interrupted.ok, false);
+    assert.equal(interrupted.code, 'stale_generation', interrupted.reason);
+    assert.equal(q.queue.get(missionId).cursor, 1, 'the paused step must not advance');
+
+    const playerCopper = () => sim.getState().inventory.slots.find((s) => s.slot === 9)?.item?.count ?? 0;
+    const machineOutput = () => {
+        const slot = sim.getState().container?.slots?.find((s) => s.slot === 1);
+        return slot && !slot.empty ? slot.item.count : 0;
+    };
+    assert.equal(playerCopper(), 4, 'the first attempt really consumed 4 of the 8');
+    assert.equal(machineOutput(), 2, 'the processor consumed that batch once');
+    const firstJobs = sim.debug.jobs().filter((j) => j.kind === 'container_click');
+    assert.equal(firstJobs.length, 3, 'partial insert is three physical clicks');
+    assert.ok(firstJobs.every((j) => j.status === 'done'));
+
+    q.queue.resume(missionId);
+    assert.equal(q.queue.get(missionId).status, 'running');
+    const resumed = await q.runOnce();
+    assert.equal(resumed.ok, false, `a resumed step cannot claim a no-op retry as success; code=${resumed.code} reason=${resumed.reason}`);
+    assert.equal(playerCopper(), 4, 'resume must not consume the remaining 4');
+    assert.equal(machineOutput(), 2, 'resume must not process a second batch');
+
+    // The only clicks the body knows are the original three: the retry either
+    // hits the idempotency table or is rejected as an id/args conflict. No new
+    // physical click may be recorded.
+    const finalJobs = sim.debug.jobs().filter((j) => j.kind === 'container_click');
+    assert.equal(finalJobs.length, 3, `no new physical click may be issued; got ${JSON.stringify(finalJobs)}`);
+    const originalIds = new Set(seenClicks.slice(0, 3).map((c) => c.id));
+    const retryIds = seenClicks.slice(3).map((c) => c.id);
+    assert.ok(retryIds.length > 0, 'the resumed skill must actually try its first click');
+    assert.ok(retryIds.every((id) => originalIds.has(id)), `retry must reuse stable ids, not fresh ones: ${JSON.stringify(retryIds)}`);
+});
