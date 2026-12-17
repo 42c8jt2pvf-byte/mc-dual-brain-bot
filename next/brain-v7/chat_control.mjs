@@ -49,20 +49,37 @@ export function statusLine({ state, task, lastStep, skillHint = () => '干活', 
     return `正在${hint}，第${cur}/${total}步${paused}，血${hp}饿${food}${fail}。`;
 }
 
+function formatArgs(skill, args = {}) {
+    const a = args || {};
+    switch (skill) {
+    case 'goto': return `去(${a.x},${a.y},${a.z})`;
+    case 'goto_player': return `找玩家${a.player_name || ''}`;
+    case 'collect': return `采${a.block_name || '方块'}×${a.count || 1}`;
+    case 'store': return `存${Object.keys(a.items || {}).slice(0, 2).join('/') || '物品'}`;
+    case 'chest': return `${a.action || '开箱'}${a.item_name ? ` ${a.item_name}×${a.count || ''}` : ''}`;
+    case 'smelt': return `烧${a.item_name || '原料'}×${a.count || 1}`;
+    case 'use_plugin': return `插件${a.plugin_name || ''}`;
+    case 'place': return `放${a.block_name || '方块'}`;
+    case 'dig': return `挖(${a.x},${a.y},${a.z})`;
+    default: {
+        const keys = Object.keys(a);
+        return keys.length ? keys.slice(0, 3).map(k => `${k}=${String(a[k]).slice(0, 12)}`).join(' ') : '';
+    }
+    }
+}
+
 export function whyLine({ task, lastStep, skillHint = () => '干活' }) {
     if (!lastStep) {
         if (!task || task.status === 'idle') return '还没干活，没得解释。';
         return `还没执行到能解释的步骤，当前是${skillHint(task.current?.skill)}。`;
     }
-    const args = lastStep.args && Object.keys(lastStep.args).length
-        ? ` ${JSON.stringify(lastStep.args).slice(0, 60)}`
-        : '';
+    const args = formatArgs(lastStep.skill, lastStep.args);
     const verdict = lastStep.ok ? '成功了' : '失败了';
     const reason = lastStep.reason ? `：${String(lastStep.reason).slice(0, 50)}` : '';
     const now = task && task.status !== 'idle'
         ? `；现在做${skillHint(task.current?.skill)}（第${(task.cursor || 0) + 1}/${task.planLength || 1}步）`
         : '';
-    return `上一步${skillHint(lastStep.skill)}${args}${verdict}${reason}${now}。`;
+    return `上一步${skillHint(lastStep.skill)}${args ? ` ${args}` : ''}${verdict}${reason}${now}。`;
 }
 
 export function correctiveRule(sender, message) {
