@@ -271,9 +271,22 @@ systemctl daemon-reload && systemctl restart mc-body-mcp
 
 本次生产部署按“游戏内动作全部放开”执行：走路、挖、放、合成、开箱、丢弃、战斗、睡觉、用插件都由任务/安全层直接调用，不再逐动作问玩家。
 
-仍然关闭的两件事：
+**2026-12-17 追加授权**：owner 明确允许 bot 自己写插件、改自己的代码。生产 body 已加载
+`ALLOW_SELF_MODIFY=1`，开放：
 
-- **模型改自己的代码**：body 的 `forge_plugin` / `request_claude_fix` 返回禁用。原因是 v5 的 `bypassPermissions` + `import()` 组合没有沙箱/审批/回滚，已经实际产生过失败（`unrecognized_model`、`max turns`）。
-- **RCON / 斜杠命令 / 刷物品**：body 的 `chat` 禁止 `/` 开头；`smart_build_box` 已禁用；纯生存约束保留。
+- `forge_plugin`：无头 Claude Code 在 `plugins/library/` 写纯生存插件，`node --check` 后热加载；
+- `request_claude_fix`：`mc_watchdog.py` 审计并最小修复 body/插件，带备份、语法门禁、
+  失败回滚、15 分钟冷却。
 
-如果要把“改代码”也放开，建议单独做：quarantine 目录 → 子进程沙箱（无网络/只读 FS）→ 固定测试 → OP 审批 → 版本化热替换 → 一键回滚。不要直接改 `ALLOW_SELF_MODIFY=1`。
+仍保留的硬边界：
+
+- **纯生存**：禁止 RCON、斜杠命令、`/fill`、`/setblock`、`/give`、刷物品；
+  body 的 `chat` 禁止 `/` 开头，watchdog 有禁用词表。
+- **单写入者**：`DISABLE_CEREBELLUM=1` 不放开。小脑不是权限问题，它是第二个写入者，
+  会和大脑的 `BodyBus` 抢身体；打开它等于重新制造“双回复/双动作”。
+- **可回滚**：启用前备份 body 与插件库到 `/opt/mc/backups/`；`request_claude_fix` 失败会
+  恢复 `server.mjs.bak-watchdog`；关闭自修改只需删除 `50-self-modify.conf` 并重启 body。
+
+残余风险要说清楚：插件是 `import()` 进 body 同进程，不是真沙箱；无头 Claude 也能改
+`server.mjs`。这次是按 owner 的明确授权执行，不代表它已经具备生产级隔离。要做更硬的隔离，
+下一步仍是 quarantine → 子进程 → 固定测试 → 审批 → 版本回滚。
