@@ -791,11 +791,22 @@ async function campaignTick() {
     const peek = campaign.nextGoal(state, { commit: false });
     if (!peek) return;
     if (runner.busy) {
+        const owner = String(runner.task?.owner || '');
+        if (owner.startsWith('campaign:')) {
+            const id = owner.slice('campaign:'.length);
+            // A milestone can close while its short task is still waiting
+            // (e.g. first_night closes at dawn). Cancel that stale task so it
+            // cannot block the next milestone for minutes.
+            if (campaign.isDone(id)) {
+                log(`[campaign] cancel stale task for completed milestone ${id}`);
+                await runner.cancel(`campaign milestone ${id} already done`);
+            }
+            return;
+        }
         // A background chore may have started just before this tick. If the
         // campaign has a more urgent short goal, replace it instead of waiting
         // for a chore that can run for many minutes. Player tasks and safety
         // pauses are never touched.
-        const owner = String(runner.task?.owner || '');
         if (!owner.startsWith('schedule:')) return;
         const job = scheduler.job(owner.slice('schedule:'.length));
         if (!job || Number(job.priority || 0) >= Number(peek.urgency || 0)) return;

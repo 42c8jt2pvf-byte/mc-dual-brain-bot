@@ -142,6 +142,18 @@ test('a successful task whose world predicate is still false cannot loop forever
     assert.equal(c.data.milestones.food.status, 'blocked');
 });
 
+test('a task ending after its milestone is already done cannot reopen it', () => {
+    const c = campaign();
+    c.nextGoal(state({ inventory: { apple: 8 } })); // food done via state
+    c.observe(state({ inventory: { apple: 8 } }));
+    assert.equal(c.isDone('food'), true);
+    for (let i = 0; i < 4; i++) {
+        c.onTaskEnd({ status: 'cancelled', task: { owner: 'campaign:food' }, reason: 'stale' });
+    }
+    assert.equal(c.isDone('food'), true);
+    assert.equal(c.data.milestones.food.status, 'done');
+});
+
 test('campaign progress survives a restart', () => {
     const dir = tmpDir();
     let c = new SurvivalCampaign({ stateDir: dir, now: () => 1000, log: () => {} });
