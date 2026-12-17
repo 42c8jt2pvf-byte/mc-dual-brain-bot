@@ -9,6 +9,7 @@
 
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { execFile, spawn } from 'node:child_process';
@@ -24,6 +25,21 @@ import { Vec3 } from 'vec3';
 import { PluginForge } from '/opt/mc/mindcraft/src/agent/team/plugin_forge.js';
 
 const { pathfinder, Movements, goals } = pathfinderPkg;
+
+// A deployment target file overrides systemd defaults. This keeps the body on
+// the intended server even if another service manager restarts it with the
+// unit's local-Paper environment.
+function loadEnvOverride(file) {
+    try {
+        const text = fsSync.readFileSync(file, 'utf8');
+        for (const line of text.split(/\r?\n/)) {
+            const m = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
+            if (m) process.env[m[1]] = m[2];
+        }
+    } catch {}
+}
+loadEnvOverride('/etc/mc-body-target.env');
+loadEnvOverride('/etc/mc-clubcraft-auth.env');
 
 const HOST = process.env.MC_HOST || '127.0.0.1';
 const PORT = Number(process.env.MC_PORT || 25565);
