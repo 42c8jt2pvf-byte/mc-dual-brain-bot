@@ -415,6 +415,7 @@ export function planCraft(input = {}) {
             recipeId: recipe.id,
             machine: recipe.machine,
             tier: recipe.tier,
+            count: crafts,
             inputs: materials,
             outputs,
             euPerTick: recipe.euPerTick,

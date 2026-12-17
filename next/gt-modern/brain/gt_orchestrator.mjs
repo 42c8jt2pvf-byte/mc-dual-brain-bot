@@ -190,25 +190,36 @@ export class GTOrchestrator {
 
     /** Convert planner steps into executable mission steps. Gather needs a real target. */
     stepsFromPlan(plan, machinePositions = {}) {
-        return (plan.steps || []).map((s) => {
+        return (plan.steps || []).flatMap((s) => {
             if (s.kind === 'craft') {
-                const args = { recipeId: s.recipeId, count: Number(s.count) || 1 };
+                const count = Math.max(1, Number(s.count) || 1);
                 const known = machinePositions?.[s.machine];
                 const at = Array.isArray(known) ? known[0] : known;
-                if (at) args.position = pos(at);
+                const position = at ? pos(at) : null;
                 const needsMachine = s.machine && !/^minecraft:(crafting_table|furnace)$/.test(s.machine);
-                const expect = needsMachine && !args.position
-                    ? `按 ${s.recipeId} 合成 ×${args.count}（缺少机器 ${s.machine} 的坐标）`
-                    : `按 ${s.recipeId} 合成 ×${args.count}`;
-                return { skill: 'gt_craft', args, expect, planStep: s };
+                const make = (n, index, total = 1) => {
+                    const args = { recipeId: s.recipeId, count: n };
+                    if (position) args.position = { ...position };
+                    const expect = needsMachine && !position
+                        ? `按 ${s.recipeId} 合成 ×${n}（缺少机器 ${s.machine} 的坐标）`
+                        : (total > 1 ? `按 ${s.recipeId} 合成 ×${n}（第 ${index}/${total} 次）` : `按 ${s.recipeId} 合成 ×${n}`);
+                    return { skill: 'gt_craft', args, expect, planStep: s };
+                };
+                // M1 drives one GT operation per step. Keep vanilla crafting as
+                // one batch, but split a machine batch into count=1 steps so the
+                // mission really performs every craft the planner priced.
+                if (needsMachine && position && count > 1) {
+                    return Array.from({ length: count }, (_, i) => make(1, i + 1, count));
+                }
+                return [make(count, 1)];
             }
             if (s.kind === 'gather') {
                 const args = { item: s.item, count: Number(s.count) || 1 };
-                if (s.position) return { action: 'mine', args: { position: pos(s.position) }, expect: `挖取 ${s.item}`, planStep: s };
-                if (s.block) return { action: 'baritone', args: { command: 'mine', block: s.block, count: args.count }, expect: `Baritone 采集 ${s.block}`, planStep: s };
-                return { action: 'unresolved_gather', args, expect: `需要目标坐标/方块才能采集 ${s.item}`, planStep: s };
+                if (s.position) return [{ action: 'mine', args: { position: pos(s.position) }, expect: `挖取 ${s.item}`, planStep: s }];
+                if (s.block) return [{ action: 'baritone', args: { command: 'mine', block: s.block, count: args.count }, expect: `Baritone 采集 ${s.block}`, planStep: s }];
+                return [{ action: 'unresolved_gather', args, expect: `需要目标坐标/方块才能采集 ${s.item}`, planStep: s }];
             }
-            return { action: 'unresolved_step', args: { planStep: s }, expect: '未知计划步骤' };
+            return [{ action: 'unresolved_step', args: { planStep: s }, expect: '未知计划步骤' }];
         });
     }
 
@@ -274,6 +285,10 @@ export class GTOrchestrator {
         const pre = skill.precheck?.(before, args);
         if (pre) return { ok: false, code: 'precheck', reason: String(pre), checks: [check('precheck', false, 'body', pre)] };
 
+        // gt_craft's body inventory is a claim; the server-side player inventory
+        // is the authority for a crafting-table recipe. Capture it before the
+        // skill runs so verify can compare both sides.
+        const packPlayerBefore = step.skill === 'gt_craft' ? await this.safePackPlayer(before) : null;
         const ctx = this.context(mission, step);
         let result;
         try {
@@ -289,6 +304,10 @@ export class GTOrchestrator {
             verify = { ok: false, checks: [check('verify_exception', false, 'body', String(err?.message || err))], reason: '验收异常' };
         }
         const checks = [...(verify.checks || [])];
+        if (step.skill === 'gt_craft' && result?.recipe && result?.path !== 'machine') {
+            const packPlayerAfter = await this.safePackPlayer(after);
+            checks.push(...this.craftPackChecks(packPlayerBefore, packPlayerAfter, result.recipe, Number(args.count) || 0));
+        }
         if (step.args?.position) checks.push(...await this.machineChecks(step, result, after));
         const summary = summarizeChecks(checks);
         const ok = Boolean(result?.ok) && verify.ok !== false && summary.ok;
@@ -378,7 +397,7 @@ export class GTOrchestrator {
 
     async waitJob(id, timeoutMs, { signal } = {}) {
         if (!id) return null;
-        if (typeof this.body.job !== 'function') return { id, status: 'done' };
+        if (typeof this.body.job !== 'function') return { id, status: 'unknown' };
         const limit = Math.max(1, Number(timeoutMs) || 60000);
         const start = Date.now();
         let last = null;
@@ -427,6 +446,39 @@ export class GTOrchestrator {
         const fn = this.pack?.players || this.pack?.player;
         if (typeof fn !== 'function') throw new Error('pack has no players()');
         return fn.call(this.pack, name);
+    }
+
+    async safePackPlayer(state) {
+        const name = state?.body?.username;
+        if (!this.pack || !name) return null;
+        const fn = this.pack.players || this.pack.player;
+        if (typeof fn !== 'function') return null;
+        try {
+            return await this.packPlayer(name);
+        } catch {
+            return null;
+        }
+    }
+
+    /** Pack-authoritative inventory deltas for a crafting-table recipe. */
+    craftPackChecks(beforePlayer, afterPlayer, recipe, count) {
+        const checks = [];
+        if (!beforePlayer?.inventory || !afterPlayer?.inventory) {
+            checks.push(check('craft_pack_inventory', false, 'pack', '服务端背包前后不可读，无法核对工作台合成'));
+            return checks;
+        }
+        checks.push(check('craft_pack_inventory', true, 'pack', '服务端背包前后可读'));
+        for (const out of recipe.outputs || []) {
+            if ((out.chance ?? 1) < 1) continue;
+            const expected = (Number(out.count) || 0) * count;
+            checks.push(playerInventoryCheck(`craft_pack_out_${out.item}`, beforePlayer, afterPlayer, out.item, expected));
+        }
+        for (const input of recipe.inputs || []) {
+            if (input.catalyst === true) continue;
+            const expected = -(Number(input.count) || 0) * count;
+            checks.push(playerInventoryCheck(`craft_pack_in_${input.item}`, beforePlayer, afterPlayer, input.item, expected));
+        }
+        return checks;
     }
 
     async packBlock(dimension, position) {
@@ -570,9 +622,16 @@ export class GTOrchestrator {
                 try {
                     const w0 = packBefore?.worldBefore || null;
                     const w1 = await this.pack.world(dimension);
+                    const t0 = Number(w0?.timeOfDay);
+                    const t1 = Number(w1?.timeOfDay);
+                    const thunder = String(w0?.weather || '').toLowerCase() === 'thunder';
+                    const night = (Number.isFinite(t0) && t0 >= 12000) || thunder;
+                    const morning = Number.isFinite(t1) && ((t1 % 24000) + 24000) % 24000 < 1000;
                     checks.push(check('pack_world_before', Boolean(w0), 'pack', `服务端睡前时间 ${w0?.timeOfDay ?? '不可读'}`));
-                    checks.push(check('pack_world', Boolean(w1) && Number(w1.timeOfDay) !== Number(w0?.timeOfDay), 'pack',
-                        `服务端时间 ${w0?.timeOfDay ?? '?'}->${w1?.timeOfDay ?? '?'}`));
+                    // timeOfDay increments every tick; a change alone is not proof
+                    // of sleeping. Require night -> morning.
+                    checks.push(check('pack_sleep_time', night && morning, 'pack',
+                        `服务端时间 ${w0?.timeOfDay ?? '?'}->${w1?.timeOfDay ?? '?'}（需要夜间到早晨）`));
                 } catch (err) {
                     checks.push(check('pack_world', false, 'pack', String(err?.message || err)));
                 }

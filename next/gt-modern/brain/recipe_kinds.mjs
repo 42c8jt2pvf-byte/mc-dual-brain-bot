@@ -8,5 +8,7 @@ export function isFurnaceRecipe(raw) {
     const machine = String(raw?.machine || '').toLowerCase();
     const type = String(raw?.type || '').toLowerCase();
     return machine === 'minecraft:furnace'
+        || machine === 'minecraft:blast_furnace'
+        || machine === 'minecraft:smoker'
         || /^minecraft:(smelting|blasting|smoking|campfire)/.test(type);
 }

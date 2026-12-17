@@ -7,7 +7,7 @@ import {
 } from '../contract/v1/types.mjs';
 import {
     GT_SKILLS, GT_SKILL_NAMES, skillByName, validateArgs, machineShapeError,
-    powerVerdict, waitSatisfied, recipeMaterialNeeds,
+    powerVerdict, waitSatisfied, recipeMaterialNeeds, machineProof,
 } from '../brain/gt_skills.mjs';
 
 const P = { x: 10, y: 64, z: 5 };
@@ -854,6 +854,69 @@ test('gt_craft refuses a vanilla furnace recipe before touching the body', async
     assert.equal(world.acts.length, 0, 'no body action may be issued for an unsupported furnace recipe');
 });
 
+test('gt_craft machine verify rejects a no-op insert with already-complete progress', () => {
+    const recipe = makeRecipe({
+        id: 'gtceu:macerator/raw_copper', type: 'gtceu:macerator', machine: 'gtceu:lv_macerator', tier: 'LV',
+        euPerTick: 2, durationTicks: 200,
+        inputs: [{ item: 'gtceu:raw_copper', count: 1, chance: 1, catalyst: false }],
+        outputs: [{ item: 'gtceu:crushed_copper_ore', count: 2, chance: 1 }],
+    });
+    const idle = makeMachine({ progress: 200, maxProgress: 200, inputs: [mkSlot(0, null)], outputs: [mkSlot(1, null)] });
+    const result = {
+        path: 'machine',
+        recipe,
+        machineBefore: { source: 'pack', machine: idle },
+        waitMachine: idle,
+        waitMachineSource: 'pack',
+        waitSawBelowMax: false,
+        insertProofs: [{ item: 'gtceu:raw_copper', need: 1, before: { source: 'pack', machine: idle }, after: { source: 'pack', machine: idle } }],
+        proofAfter: { source: 'pack', machine: idle },
+        jobIds: ['job_1'],
+    };
+    const verdict = skillByName('gt_craft').verify({}, {}, { recipeId: recipe.id, count: 1 }, result);
+    assert.equal(verdict.ok, false);
+    assert.ok(verdict.checks.some((c) => c.name === 'machine_inserted:gtceu:raw_copper' && c.ok === false), JSON.stringify(verdict.checks));
+    assert.ok(verdict.checks.some((c) => c.name === 'machine_progress_transition' && c.ok === false), JSON.stringify(verdict.checks));
+});
+
+test('machineProof passes the body dimension and rejects a cross-dimension machine', async () => {
+    let seen = null;
+    const pack = {
+        machine: async (query) => {
+            seen = query;
+            return makeMachine({ dimension: query.dimension });
+        },
+    };
+    const proof = await machineProof({ pack }, { ...P }, 'minecraft:the_nether');
+    assert.equal(seen.dimension, 'minecraft:the_nether');
+    assert.equal(proof.machine?.dimension, 'minecraft:the_nether');
+    assert.equal(proof.source, 'pack');
+
+    const bad = await machineProof({
+        pack: { machine: async () => makeMachine({ dimension: 'minecraft:overworld' }) },
+    }, { ...P }, 'minecraft:the_nether');
+    assert.equal(bad.machine, null);
+    assert.match(bad.error, /dimension_mismatch/);
+});
+
+test('gt_craft refuses a machine recipe with fluid inputs or outputs', async () => {
+    const recipe = makeRecipe({
+        id: 'gtceu:chemical_reactor/fluid', type: 'gtceu:chemical_reactor', machine: 'gtceu:lv_chemical_reactor', tier: 'LV',
+        euPerTick: 4, durationTicks: 100,
+        inputs: [{ item: 'gtceu:raw_copper', count: 1, chance: 1, catalyst: false }],
+        outputs: [{ item: 'gtceu:copper_dust', count: 1, chance: 1 }],
+        fluidOutputs: [{ fluid: 'gtceu:steam', count: 100 }],
+    });
+    const world = openMachineWorld({ player: [{ id: 'gtceu:raw_copper', count: 1 }, null] });
+    world.inventorySlots[36] = mkSlot(36, { id: 'gtceu:raw_copper', count: 1 });
+    world.recipe = recipe;
+    const ctx = makeCtx(world);
+    const result = await skillByName('gt_craft').run(ctx, { recipeId: recipe.id, count: 1, position: { ...P } }, {});
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /流体/);
+    assert.equal(world.acts.length, 0);
+});
+
 // --- quest -----------------------------------------------------------------
 
 test('gt_quest reads an available quest without changing it', async () => {
@@ -899,6 +962,16 @@ test('gt_quest fails clearly when the pack has no quest provider', async () => {
     const world = makeWorld();
     const ctx = makeCtx(world);
     const result = await skillByName('gt_quest').run(ctx, { questId: 'quest:missing' }, {});
+    assert.equal(result.ok, false);
+    assert.ok(result.reason.includes('没有任务'), result.reason);
+});
+
+test('gt_quest does not relabel body quest state as Pack authority', async () => {
+    const quest = makeQuest();
+    const world = makeWorld({ quests: [quest] });
+    const ctx = makeCtx(world);
+    ctx.pack = {}; // body state still has the quest, but no Pack provider exists
+    const result = await skillByName('gt_quest').run(ctx, { questId: quest.id }, {});
     assert.equal(result.ok, false);
     assert.ok(result.reason.includes('没有任务'), result.reason);
 });

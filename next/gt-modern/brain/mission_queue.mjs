@@ -452,7 +452,9 @@ export class MissionQueue {
 
     _staleStep(mission, options, stepIndex) {
         if (mission.status !== 'running') return true;
-        if (options?.generation !== undefined && options.generation !== mission.generation) return true;
+        // A caller must prove it saw the current generation. Accepting a
+        // missing token would let a pre-pause actor advance a resumed mission.
+        if (!Number.isInteger(options?.generation) || options.generation !== mission.generation) return true;
         if (stepIndex !== undefined && stepIndex !== mission.cursor) return true;
         if (mission.cursor >= mission.steps.length) return true;
         return false;

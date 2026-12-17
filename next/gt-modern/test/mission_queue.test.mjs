@@ -14,6 +14,15 @@ const step = (kind, extra = {}) => ({ kind, ...extra });
 const runningCount = (queue) => queue.list().filter((m) => m.status === 'running').length;
 const compact = (queue) => queue.list().map((m) => [m.id, m.status, m.cursor]);
 
+// Current-generation helpers: completeStep/failStep now require the caller to
+// present the mission generation, so tests must opt in explicitly.
+function completeCurrent(queue, id, result = {}) {
+    return queue.completeStep(id, result, { generation: queue.get(id)?.generation });
+}
+function failCurrent(queue, id, error = null) {
+    return queue.failStep(id, error, { generation: queue.get(id)?.generation });
+}
+
 test('enqueue creates a queued mission with indexed pending steps', () => {
     const q = new MissionQueue({ now: clock('2026-12-17T00:00:00.000Z') });
     const mission = q.enqueue({
@@ -75,11 +84,11 @@ test('same priority missions run in FIFO order', () => {
     // idempotent while a is running and nothing outranks it
     assert.equal(q.startNext().goal, 'a');
 
-    q.completeStep('mission_1', { ok: true });
+    completeCurrent(q, 'mission_1', { ok: true });
     assert.equal(q.get('mission_1').status, 'done');
     assert.equal(q.startNext().goal, 'b');
 
-    q.completeStep('mission_2', {});
+    completeCurrent(q, 'mission_2', {});
     assert.equal(q.startNext().goal, 'c');
     q.cancel('mission_3', 'test cleanup');
     assert.equal(q.startNext(), null);
@@ -94,7 +103,7 @@ test('a higher priority mission preempts the running one and keeps its cursor', 
     const q = new MissionQueue();
     q.enqueue({ goal: 'autonomous: gather wood', priority: 0, steps: [step('mine'), step('mine'), step('mine')] });
     assert.equal(q.startNext().id, 'mission_1');
-    q.completeStep('mission_1', { got: 'log' });
+    completeCurrent(q, 'mission_1', { got: 'log' });
     assert.equal(q.get('mission_1').cursor, 1);
 
     q.enqueue({ goal: 'player: come here', priority: 100, steps: [step('goto')] });
@@ -115,10 +124,10 @@ test('a higher priority mission preempts the running one and keeps its cursor', 
     assert.ok(paused.history.some((h) => h.type === 'pause'));
 
     // a result from the preempted mission cannot advance anything
-    assert.equal(q.completeStep('mission_1', { got: 'wood' }), null);
+    assert.equal(completeCurrent(q, 'mission_1', { got: 'wood' }), null);
     assert.equal(q.get('mission_1').cursor, 1);
 
-    q.completeStep('mission_2', { at: 'player' });
+    completeCurrent(q, 'mission_2', { at: 'player' });
     assert.equal(q.get('mission_2').status, 'done');
     // the autonomous mission stays paused until explicitly resumed
     assert.equal(q.startNext(), null);
@@ -126,8 +135,8 @@ test('a higher priority mission preempts the running one and keeps its cursor', 
 
     assert.equal(q.resume('mission_1').status, 'running');
     assert.equal(q.getActive().cursor, 1);
-    q.completeStep('mission_1', {});
-    q.completeStep('mission_1', {});
+    completeCurrent(q, 'mission_1', {});
+    completeCurrent(q, 'mission_1', {});
     const finished = q.get('mission_1');
     assert.equal(finished.status, 'done');
     assert.equal(finished.cursor, 3);
@@ -146,8 +155,8 @@ test('pause/resume keep the cursor and block results while not running', () => {
     assert.equal(runningCount(q), 0);
 
     // paused: no step may start, even with a "fresh" result
-    assert.equal(q.completeStep('mission_1', {}), null);
-    assert.equal(q.failStep('mission_1', 'boom'), null);
+    assert.equal(completeCurrent(q, 'mission_1', {}), null);
+    assert.equal(failCurrent(q, 'mission_1', 'boom'), null);
     assert.equal(q.get('mission_1').cursor, 0);
     assert.equal(q.get('mission_1').steps[0].status, 'pending');
 
@@ -164,7 +173,7 @@ test('resume requeues when it does not outrank the running mission', () => {
     q.enqueue({ goal: 'a', priority: 10, steps: [step('x'), step('y')] });
     q.enqueue({ goal: 'b', priority: 10, steps: [step('x')] });
     q.startNext();               // a
-    q.completeStep('mission_1', {});
+    completeCurrent(q, 'mission_1', {});
     q.pause('mission_1', 'hold');
     q.startNext();               // b, because a is paused
     assert.equal(q.getActive().id, 'mission_2');
@@ -201,7 +210,7 @@ test('cancel stops the mission for good and is terminal', () => {
     q.enqueue({ goal: 'a', steps: [step('x'), step('y'), step('z')] });
     q.enqueue({ goal: 'b', steps: [step('x')] });
     q.startNext();
-    q.completeStep('mission_1', {});
+    completeCurrent(q, 'mission_1', {});
 
     const cancelled = q.cancel('mission_1', 'player said stop');
     assert.equal(cancelled.status, 'cancelled');
@@ -209,8 +218,8 @@ test('cancel stops the mission for good and is terminal', () => {
     assert.equal(cancelled.reason, 'player said stop');
     assert.equal(q.getActive(), null);
 
-    assert.equal(q.completeStep('mission_1', {}), null);
-    assert.equal(q.failStep('mission_1', 'late'), null);
+    assert.equal(completeCurrent(q, 'mission_1', {}), null);
+    assert.equal(failCurrent(q, 'mission_1', 'late'), null);
     assert.equal(q.resume('mission_1'), null);
     assert.equal(q.get('mission_1').cursor, 1);
     assert.equal(q.get('mission_1').steps[1].status, 'pending');
@@ -224,12 +233,12 @@ test('blocked missions keep their cursor and resume like paused ones', () => {
     const q = new MissionQueue();
     q.enqueue({ goal: 'wait for power', steps: [step('x'), step('y')] });
     q.startNext();
-    q.completeStep('mission_1', {});
+    completeCurrent(q, 'mission_1', {});
 
     const blocked = q.block('mission_1', 'no_power');
     assert.equal(blocked.status, 'blocked');
     assert.equal(q.getActive(), null);
-    assert.equal(q.completeStep('mission_1', {}), null);
+    assert.equal(completeCurrent(q, 'mission_1', {}), null);
     assert.equal(q.pause('mission_1', 'still waiting').status, 'paused');
     assert.equal(q.resume('mission_1').status, 'running');
     assert.equal(q.get('mission_1').cursor, 1);
@@ -240,20 +249,20 @@ test('completeStep never runs past the end and ignores duplicate delivery', () =
     q.enqueue({ goal: 'two steps', steps: [step('a'), step('b')] });
     q.startNext();
 
-    q.completeStep('mission_1', { stepIndex: 0, ok: true });
+    completeCurrent(q, 'mission_1', { stepIndex: 0, ok: true });
     assert.equal(q.get('mission_1').cursor, 1);
 
     // redelivery of step 0 must not consume step 1
-    assert.equal(q.completeStep('mission_1', { stepIndex: 0, ok: true }), null);
+    assert.equal(completeCurrent(q, 'mission_1', { stepIndex: 0, ok: true }), null);
     assert.equal(q.get('mission_1').cursor, 1);
     assert.equal(q.get('mission_1').steps[1].status, 'pending');
 
-    const done = q.completeStep('mission_1', { stepIndex: 1, ok: true });
+    const done = completeCurrent(q, 'mission_1', { stepIndex: 1, ok: true });
     assert.equal(done.status, 'done');
     assert.equal(done.cursor, 2);
 
-    assert.equal(q.completeStep('mission_1', { stepIndex: 2 }), null);
-    assert.equal(q.completeStep('mission_1', {}), null);
+    assert.equal(completeCurrent(q, 'mission_1', { stepIndex: 2 }), null);
+    assert.equal(completeCurrent(q, 'mission_1', {}), null);
     const after = q.get('mission_1');
     assert.equal(after.cursor, 2);
     assert.equal(after.steps.length, 2);
@@ -265,14 +274,14 @@ test('failStep fails the mission and later results are ignored', () => {
     q.enqueue({ goal: 'a', steps: [step('x'), step('y')] });
     q.startNext();
 
-    const failed = q.failStep('mission_1', { code: 'out_of_reach', message: 'too far' });
+    const failed = failCurrent(q, 'mission_1', { code: 'out_of_reach', message: 'too far' });
     assert.equal(failed.status, 'failed');
     assert.equal(failed.reason, 'too far');
     assert.equal(failed.cursor, 0);
     assert.equal(failed.steps[0].status, 'failed');
     assert.equal(failed.history.at(-1).type, 'failed');
 
-    assert.equal(q.completeStep('mission_1', {}), null);
+    assert.equal(completeCurrent(q, 'mission_1', {}), null);
     assert.equal(q.get('mission_1').status, 'failed');
     assert.equal(q.getActive(), null);
 });
@@ -295,12 +304,24 @@ test('stale generation tokens cannot advance a resumed mission', () => {
     assert.equal(q.completeStep('mission_1', {}, { generation: fresh }).cursor, 1);
 });
 
+test('a missing generation token cannot advance a mission', () => {
+    const q = new MissionQueue();
+    q.enqueue({ goal: 'long', steps: [step('a')] });
+    q.startNext();
+    q.pause('mission_1', 'safety');
+    q.resume('mission_1');
+    assert.equal(q.completeStep('mission_1', {}), null, 'no token means no proof of generation');
+    assert.equal(q.failStep('mission_1', 'boom'), null);
+    const current = q.getActive().generation;
+    assert.equal(q.completeStep('mission_1', {}, { generation: current }).cursor, 1);
+});
+
 test('snapshot/restore continues at the next unfinished step', () => {
     const q = new MissionQueue({ now: clock('2026-12-17T00:00:00.000Z', '2026-12-17T00:00:01.000Z', '2026-12-17T00:00:02.000Z') });
     q.enqueue({ goal: 'machine', priority: 7, steps: [step('a'), step('b'), step('c')], meta: { n: 1 } });
     q.enqueue({ goal: 'later', priority: 0, steps: [step('d')] });
     q.startNext();
-    q.completeStep('mission_1', { ok: true });
+    completeCurrent(q, 'mission_1', { ok: true });
 
     const snapshot = q.snapshot();
     assert.equal(snapshot.schemaVersion, SCHEMA_VERSION);
@@ -320,8 +341,8 @@ test('snapshot/restore continues at the next unfinished step', () => {
     // ids are not reused, so a new mission cannot inherit the old one's results
     assert.equal(restored.enqueue({ goal: 'fresh' }).id, 'mission_3');
 
-    restored.completeStep('mission_1', {});
-    restored.completeStep('mission_1', {});
+    completeCurrent(restored, 'mission_1', {});
+    completeCurrent(restored, 'mission_1', {});
     const finished = restored.get('mission_1');
     assert.equal(finished.status, 'done');
     assert.equal(finished.cursor, 3);
@@ -440,7 +461,7 @@ test('statuses stay within the documented set and at most one mission runs', () 
     q.startNext(); check();
     assert.equal(q.get('mission_2').status, 'running');
     q.cancel('mission_1', 'drop'); check();
-    q.completeStep('mission_2', {}); check();
+    completeCurrent(q, 'mission_2', {}); check();
     assert.deepEqual(q.list().map((m) => m.status), ['cancelled', 'done']);
     q.enqueue({ goal: 'c', steps: [step('x')] }); check();
     assert.equal(q.list().at(-1).status, 'queued');

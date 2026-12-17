@@ -84,6 +84,7 @@ test('single craft step consumes inventory and reports EU/ticks', () => {
         recipeId: 'gtceu:macerator/raw_copper',
         machine: MACERATOR,
         tier: 'LV',
+        count: 1,
         inputs: [{ item: RAW_COPPER, count: 1 }],
         outputs: [{ item: CRUSHED_COPPER, count: 2 }],
         euPerTick: 2,
@@ -94,6 +95,21 @@ test('single craft step consumes inventory and reports EU/ticks', () => {
     assert.deepEqual(plan.cycles, []);
     assert.deepEqual(plan.cost, { eu: 400, ticks: 200 });
     assert.equal(plan.reason, 'ok');
+});
+
+test('planner writes the actual crafts count into the step', () => {
+    const plan = planCraft({
+        goal: CRUSHED_COPPER,
+        count: 8,
+        recipes: [macerate()],
+        inventory: { [RAW_COPPER]: 4 },
+        machines: [MACERATOR],
+    });
+    assert.equal(plan.ok, true, plan.reason);
+    assert.equal(plan.steps.length, 1);
+    assert.equal(plan.steps[0].count, 4, '8 output at 2 per craft means 4 crafts');
+    assert.deepEqual(plan.steps[0].outputs, [{ item: CRUSHED_COPPER, count: 8 }]);
+    assert.deepEqual(plan.steps[0].inputs, [{ item: RAW_COPPER, count: 4 }]);
 });
 
 test('two-level chain expands inputs before the parent craft', () => {

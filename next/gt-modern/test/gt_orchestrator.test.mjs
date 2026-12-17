@@ -42,7 +42,7 @@ function mkPack({ blocks = {}, player = null, machine = null, world = null } = {
         },
         async block(q) { const p = q?.position || q; return blocks[`${p.x},${p.y},${p.z}`] || { id: 'minecraft:air', position: p, state: {}, source: 'server' }; },
         async machine(q) { const p = q?.position || q; return machine && { ...machine, position: p }; },
-        async world() { return world || { timeOfDay: 6000, weather: 'clear', source: 'server' }; },
+        async world() { return JSON.parse(JSON.stringify(world || { timeOfDay: 6000, weather: 'clear', source: 'server' })); },
         async recipe(id) { return { schemaVersion: 'gtm.v1', id, type: 'minecraft:crafting', machine: 'minecraft:crafting_table', tier: 'LV', euPerTick: 0, durationTicks: 1, inputs: [{ item: 'minecraft:oak_planks', count: 1 }], outputs: [{ item: 'minecraft:crafting_table', count: 1 }], fluidInputs: [], fluidOutputs: [], fingerprint: 'sha256:test' }; },
     };
 }
@@ -196,4 +196,58 @@ test('priority is carried into the queue', () => {
     const out = q.enqueueGoal('自主任务', { steps: [{ action: 'chat', args: { text: '干活' } }], priority: MISSION_PRIORITY.AUTONOMOUS });
     assert.equal(out.ok, true);
     assert.equal(out.mission.priority, MISSION_PRIORITY.AUTONOMOUS);
+});
+
+test('vanilla gt_craft cannot pass on the body inventory claim alone', async () => {
+    const state = mkState({
+        inventory: { selectedSlot: 0, slots: [{ slot: 0, empty: false, item: { id: 'minecraft:oak_planks', count: 4, nbtHash: null } }] },
+    });
+    const body = mkBody({
+        state,
+        onAct: (action, s) => {
+            if (action.kind !== 'craft') return;
+            s.inventory.slots = [{ slot: 0, empty: false, item: { id: 'minecraft:crafting_table', count: 1, nbtHash: null } }];
+        },
+    });
+    // Pack player inventory stays empty: the body's claimed output is a lie.
+    const pack = mkPack();
+    const q = new GTOrchestrator({ body, pack });
+    q.enqueueGoal('做工作台', { steps: [{ skill: 'gt_craft', args: { recipeId: 'minecraft:crafting_table', count: 1 } }] });
+    const out = await q.runOnce();
+    assert.equal(out.ok, false, 'body-only inventory evidence must not pass');
+    assert.ok(out.checks.some((c) => c.name.startsWith('craft_pack_out_') && c.ok === false), JSON.stringify(out.checks));
+});
+
+test('planner machine batches are split into count=1 mission steps', () => {
+    const q = new GTOrchestrator({ body: mkBody(), pack: mkPack() });
+    const steps = q.stepsFromPlan({
+        steps: [{ kind: 'craft', recipeId: 'gtceu:macerator/raw_copper', machine: 'gtceu:lv_macerator', count: 4, inputs: [], outputs: [] }],
+    }, { 'gtceu:lv_macerator': { x: 1, y: 64, z: 2 } });
+    assert.equal(steps.length, 4, 'every priced craft must become a real step');
+    for (const [index, step] of steps.entries()) {
+        assert.equal(step.args.count, 1);
+        assert.deepEqual(step.args.position, { x: 1, y: 64, z: 2 });
+        assert.match(step.expect, new RegExp(`第 ${index + 1}/4 次`));
+    }
+});
+
+test('sleep needs a Pack night -> morning transition', async () => {
+    const world = { timeOfDay: 18000, weather: 'clear', source: 'server' };
+    const body = mkBody({ onAct: (action) => { if (action.kind === 'sleep') world.timeOfDay = 0; } });
+    const pack = mkPack({ world });
+    const q = new GTOrchestrator({ body, pack });
+    q.enqueueGoal('睡觉', { steps: [{ action: 'sleep', args: { position: { x: 0, y: 64, z: 0 } } }] });
+    const out = await q.runOnce();
+    assert.equal(out.ok, true, out.reason);
+    assert.ok(out.checks.some((c) => c.name === 'pack_sleep_time' && c.ok), JSON.stringify(out.checks));
+});
+
+test('a body without job() cannot pass a world action', async () => {
+    const body = mkBody();
+    delete body.job;
+    const q = new GTOrchestrator({ body, pack: mkPack() });
+    q.enqueueGoal('喊话', { steps: [{ action: 'chat', args: { text: '在吗' } }] });
+    const out = await q.runOnce();
+    assert.equal(out.ok, false);
+    assert.ok(out.checks.some((c) => c.name === 'job_done' && c.ok === false));
 });

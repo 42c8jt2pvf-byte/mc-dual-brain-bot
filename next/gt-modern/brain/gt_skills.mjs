@@ -366,13 +366,17 @@ export function machineShapeError(machine) {
  * Authoritative machine read: Pack `/machine` only. The body's `state.machines`
  * is a hint and must never be relabeled as Pack evidence (CONTRACT §3.1).
  */
-export async function machineProof(ctx, position) {
+export async function machineProof(ctx, position, dimension = null) {
     if (typeof ctx?.pack?.machine !== 'function') {
         return { machine: null, source: null, error: 'pack_unavailable' };
     }
     try {
-        const machine = await ctx.pack.machine(position);
+        const query = dimension ? { ...position, dimension } : position;
+        const machine = await ctx.pack.machine(query);
         if (isObj(machine) && samePos(machine.position, position)) {
+            if (dimension && machine.dimension && machine.dimension !== dimension) {
+                return { machine: null, source: 'pack', error: `dimension_mismatch:${machine.dimension}!=${dimension}` };
+            }
             return { machine, source: 'pack' };
         }
         return { machine: null, source: 'pack', error: 'machine_not_found' };
@@ -382,8 +386,8 @@ export async function machineProof(ctx, position) {
 }
 
 /** Machine snapshot or null (alias kept small for readability in skills). */
-export async function readMachine(ctx, position) {
-    const proof = await machineProof(ctx, position);
+export async function readMachine(ctx, position, dimension = null) {
+    const proof = await machineProof(ctx, position, dimension);
     return proof.machine;
 }
 
@@ -457,7 +461,12 @@ async function awaitJob(ctx, action, { jobTimeoutMs, signal, pollMs } = {}) {
     const timeout = Math.max(1, Number(jobTimeoutMs) || 30000);
     const step = Math.max(1, Number(pollMs) || JOB_POLL_MS);
     if (typeof ctx?.body?.job !== 'function') {
-        return { ok: true, job: { id: action.id, status: 'accepted' } };
+        return {
+            ok: false,
+            job: { id: action.id, status: 'unknown' },
+            code: 'no_job_endpoint',
+            reason: 'body 没有 job()，无法确认动作是否结束（不接受 accepted 冒充 done）',
+        };
     }
     let waited = 0;
     let last = null;
@@ -643,7 +652,7 @@ async function runOpenMachine(ctx, args, { signal } = {}) {
         result.alreadyOpen = true;
         result.containerId = state.container.id || null;
         result.session = containerSession(state);
-        result.proof = await machineProof(ctx, position);
+        result.proof = await machineProof(ctx, position, state?.body?.dimension);
         result.reason = `容器已经打开：${state.container.id || state.container.title || fmtPos(position)}`;
         return result;
     }
@@ -688,7 +697,7 @@ async function runOpenMachine(ctx, args, { signal } = {}) {
             result.ok = true;
             result.containerId = snapshot.container.id || null;
             result.session = containerSession(snapshot);
-            result.proof = await machineProof(ctx, position);
+            result.proof = await machineProof(ctx, position, snapshot?.body?.dimension);
             result.reason = `已打开机器容器 ${snapshot.container.id || snapshot.container.title || fmtPos(position)}`;
             return result;
         }
@@ -830,7 +839,7 @@ async function runInsert(ctx, args, { signal } = {}) {
     result.item = plan.ref;
     result.session = session;
     result.planned = plan.planned;
-    result.proofBefore = await machineProof(ctx, position);
+    result.proofBefore = await machineProof(ctx, position, state?.body?.dimension);
 
     for (const [index, click] of plan.clicks.entries()) {
         const act = await submitClick(ctx, click, session, {
@@ -845,7 +854,7 @@ async function runInsert(ctx, args, { signal } = {}) {
         }
     }
 
-    result.proofAfter = await machineProof(ctx, position);
+    result.proofAfter = await machineProof(ctx, position, state?.body?.dimension);
     result.ok = true;
     result.reason = `已提交 ${plan.clicks.length} 次真实槽位点击，插入 ${plan.ref.id} ×${args.count}`;
     return result;
@@ -971,7 +980,7 @@ async function runExtract(ctx, args, { signal } = {}) {
     result.item = ref;
     result.destination = destination;
     result.session = session;
-    result.proofBefore = await machineProof(ctx, position);
+    result.proofBefore = await machineProof(ctx, position, state?.body?.dimension);
 
     for (const [index, click] of clicks.entries()) {
         const act = await submitClick(ctx, click, session, {
@@ -986,7 +995,7 @@ async function runExtract(ctx, args, { signal } = {}) {
         }
     }
 
-    result.proofAfter = await machineProof(ctx, position);
+    result.proofAfter = await machineProof(ctx, position, state?.body?.dimension);
     result.ok = true;
     result.reason = `已提交 ${clicks.length} 次真实槽位点击，从槽位 ${args.slot} 取出 ${ref.id} ×${args.count}`;
     return result;
@@ -1138,22 +1147,25 @@ async function runWait(ctx, args, { signal } = {}) {
     const until = args?.until;
     const result = emptyResult('', { path: 'wait', position, until });
 
-    const pre = waitPrecheck(await ctx.state(), args);
+    const initial = await ctx.state();
+    const pre = waitPrecheck(initial, args);
     if (pre) {
         result.reason = pre;
         return result;
     }
+    const dimension = initial?.body?.dimension || null;
 
     let waited = 0;
     let polls = 0;
     let last = null;
     let lastSource = null;
+    let sawBelowMax = false;
     for (;;) {
         if (signal?.aborted) {
             result.reason = '等待被取消';
             break;
         }
-        const proof = await machineProof(ctx, position);
+        const proof = await machineProof(ctx, position, dimension);
         last = proof.machine;
         lastSource = proof.source;
         polls += 1;
@@ -1165,6 +1177,10 @@ async function runWait(ctx, args, { signal } = {}) {
         if (shape) {
             result.reason = `机器数据不符合 gtm.v1：${shape}`;
             break;
+        }
+        if (until === 'progress_complete') {
+            const max = Number(last.maxProgress) || 0;
+            if (max > 0 && Number(last.progress) < max) sawBelowMax = true;
         }
         const verdict = waitSatisfied(last, until);
         if (verdict.ok) {
@@ -1188,6 +1204,7 @@ async function runWait(ctx, args, { signal } = {}) {
     result.polls = polls;
     result.machine = last;
     result.machineSource = lastSource;
+    result.sawBelowMax = sawBelowMax;
     return result;
 }
 
@@ -1332,12 +1349,13 @@ function powerPrecheck(state, args) {
 async function runPower(ctx, args) {
     const position = pos(args?.position);
     const result = emptyResult('', { path: 'power', position });
-    const pre = powerPrecheck(await ctx.state(), args);
+    const initial = await ctx.state();
+    const pre = powerPrecheck(initial, args);
     if (pre) {
         result.reason = pre;
         return result;
     }
-    const proof = await machineProof(ctx, position);
+    const proof = await machineProof(ctx, position, initial?.body?.dimension);
     const machine = proof.machine;
     let recipe = null;
     if (machine?.recipeId && typeof ctx?.pack?.recipe === 'function') {
@@ -1456,6 +1474,14 @@ async function runMachineCraft(ctx, args, recipe, result, { signal } = {}) {
         result.reason = 'M1 机器合成只支持 count=1（GT 机器逐次加工，批量语义尚未实现）';
         return result;
     }
+    if ((recipe.fluidInputs || []).length > 0 || (recipe.fluidOutputs || []).length > 0) {
+        result.reason = `M1 不支持流体配方 ${recipe.id}：没有流体抽取/回读能力，不能假装完成`;
+        return result;
+    }
+    if (!(recipe.outputs || []).some((out) => (out.chance ?? 1) >= 1)) {
+        result.reason = `M1 不支持只有概率产物的机器配方 ${recipe.id}（无法用确定性产物做验收）`;
+        return result;
+    }
     let state = await ctx.state();
     if (!containerMatchesPosition(state?.container, position)) {
         const open = await runOpenMachine(ctx, { position }, { signal });
@@ -1472,7 +1498,7 @@ async function runMachineCraft(ctx, args, recipe, result, { signal } = {}) {
         return result;
     }
 
-    const machineAtStart = await machineProof(ctx, position);
+    const machineAtStart = await machineProof(ctx, position, state?.body?.dimension);
     result.machineBefore = machineAtStart;
     if (!machineAtStart.machine || machineShapeError(machineAtStart.machine)) {
         result.reason = `机器不可读：${machineAtStart.machine ? machineShapeError(machineAtStart.machine) : machineAtStart.error || 'Pack 没有返回机器'}`;
@@ -1506,6 +1532,13 @@ async function runMachineCraft(ctx, args, recipe, result, { signal } = {}) {
             result.reason = `插入 ${need.item} ×${need.need} 失败：${inserted.reason}`;
             return result;
         }
+        if (!Array.isArray(result.insertProofs)) result.insertProofs = [];
+        result.insertProofs.push({
+            item: need.item,
+            need: need.need,
+            before: inserted.proofBefore || null,
+            after: inserted.proofAfter || null,
+        });
         state = await ctx.state();
         if (containerSession(state) !== session) {
             result.reason = '容器 session 在执行中变化，停止后续点击（需要重新打开机器）';
@@ -1526,8 +1559,9 @@ async function runMachineCraft(ctx, args, recipe, result, { signal } = {}) {
     // outputs existed without trusting the body.
     result.waitMachine = waited.machineSource === 'pack' ? waited.machine || null : null;
     result.waitMachineSource = waited.machineSource || null;
+    result.waitSawBelowMax = waited.sawBelowMax === true;
 
-    const proof = await machineProof(ctx, position);
+    const proof = await machineProof(ctx, position, state?.body?.dimension);
     const machine = proof.machine;
     if (!machine || machineShapeError(machine)) {
         result.reason = `无法读取产物槽：${machine ? machineShapeError(machine) : '没有机器状态'}`;
@@ -1547,7 +1581,7 @@ async function runMachineCraft(ctx, args, recipe, result, { signal } = {}) {
             return result;
         }
     }
-    result.proofAfter = await machineProof(ctx, position);
+    result.proofAfter = await machineProof(ctx, position, state?.body?.dimension);
     result.ok = true;
     result.reason = `已按 ${recipe.id} 在 ${fmtPos(position)} 合成 ${args.count} 次并取出产物`;
     return result;
@@ -1654,6 +1688,33 @@ function craftVerify(before, after, args, result) {
             'pack',
             beforeProof ? (machineShapeError(beforeProof) || `动作前 Pack 机器 ${beforeProof.id} 可读`) : '没有动作前的机器快照，无法计算输入/输出增量',
         ));
+        const insertProofs = Array.isArray(result?.insertProofs) ? result.insertProofs : [];
+        if (insertProofs.length === 0) {
+            checks.push(mkCheck('machine_insert_proof', false, 'pack', '没有插入后的机器快照，不能确认材料真的进了机器'));
+        }
+        let progressBeforeWait = false;
+        for (const proof of insertProofs) {
+            const atInsert = proof.before?.source === 'pack' ? proof.before.machine : null;
+            const afterInsert = proof.after?.source === 'pack' ? proof.after.machine : null;
+            const delta = machineItemCount(afterInsert, 'inputs', proof.item) - machineItemCount(atInsert, 'inputs', proof.item);
+            checks.push(mkCheck(
+                `machine_inserted:${proof.item}`,
+                delta === proof.need,
+                'pack',
+                `插入后机器输入 ${proof.item} 变化 ${delta}（期望 +${proof.need}）`,
+            ));
+            const max = Number(afterInsert?.maxProgress) || 0;
+            const progress = Number(afterInsert?.progress);
+            if (max > 0 && Number.isFinite(progress) && progress < max) progressBeforeWait = true;
+        }
+        checks.push(mkCheck(
+            'machine_progress_transition',
+            result?.waitSawBelowMax === true || progressBeforeWait,
+            'pack',
+            result?.waitSawBelowMax === true
+                ? '等待期间观测到 progress 从 < max 到完成'
+                : (progressBeforeWait ? '插入后快照的 progress 尚未到 max' : '没有观测到加工中的进度，不能确认机器真的运行了'),
+        ));
         if (waitMachine && !machineShapeError(waitMachine)) {
             checks.push(mkCheck(
                 'machine_identity',
@@ -1732,15 +1793,10 @@ async function readQuest(ctx, questId) {
             const found = (list || []).find((q) => q?.id === questId);
             if (found) return found;
         } catch {
-            // fall through to state
+            // fall through to the explicit "no provider" result
         }
     }
-    try {
-        const state = await ctx.state();
-        return (state?.quests || []).find((q) => q?.id === questId) || null;
-    } catch {
-        return null;
-    }
+    return null;
 }
 
 function questPrecheck(state, args) {
