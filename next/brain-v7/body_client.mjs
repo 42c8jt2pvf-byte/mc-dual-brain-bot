@@ -113,7 +113,10 @@ export class BodyClient {
     async events(onEvent, { signal } = {}) {
         while (!signal?.aborted) {
             try {
-                const res = await fetch(`${this.url}/events`, { signal });
+                const res = await fetch(`${this.url}/events`, {
+                    signal,
+                    headers: this.writerToken ? { 'x-writer-token': this.writerToken } : {},
+                });
                 if (!res.ok || !res.body) throw new Error(`events http ${res.status}`);
                 this.log('[body] event stream connected');
                 const reader = res.body.getReader();

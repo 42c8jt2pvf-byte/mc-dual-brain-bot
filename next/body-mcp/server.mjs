@@ -1940,6 +1940,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && url.pathname === '/events') {
+        if (WRITER_TOKEN && String(req.headers['x-writer-token'] || '') !== WRITER_TOKEN) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: 'writer token required for event stream' }));
+        }
         res.writeHead(200, {
             'Content-Type': 'text/event-stream',
             'Cache-Control': 'no-cache',
