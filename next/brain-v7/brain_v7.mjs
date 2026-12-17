@@ -240,7 +240,32 @@ function looksLikeAction(message) {
     // Comments/observations are not commands: "挖矿还是如此硬核" must stay chat.
     if (/(还是|如此|真的|太|好|哈哈|硬核|累|难|不错|厉害|牛|舒服|爽)/.test(m)) return false;
     if (/^(去|帮我|给我|把|先|快|麻烦|开始|继续|能不能|可以|存一下|存下|清背包|整理|开箱|丢|扔|拿|放|种|收|建|造|修|睡|过来|跟着)/.test(m)) return true;
-    return /(帮我|给我|去把|去帮|先去|快把|麻烦).{0,10}(挖|砍|采|收|种|建|造|修|存|丢|扔|开箱|拿|放|打|睡|过来|跟着)/.test(m);
+    // "我要附魔台/给我做个箱子" is a concrete MC request even without a verb prefix.
+    // Keep it object-scoped so roleplay like "我要喝茅台" stays chat.
+    const mcObject = /(附魔台|工作台|熔炉|箱子|桶|床|门|火把|书架|铁镐|铁剑|钻石镐|镐|剑|斧|锹|锄|盔甲|盾|钓鱼竿|面包|熟肉|农场|房子|基地|仓库|楼梯|栅栏|玻璃|红石|活塞|钻石|黑曜石|铁锭|金锭|煤炭|木头|木板|小麦|甘蔗|纸|书)/;
+    const requestPrefix = /^(大肥鱼[啊呀]?[，, ]*)?(我要|我想要|想要|想|需要|帮我|给我|做|造|建|弄|搞)/;
+    if (requestPrefix.test(m) && mcObject.test(m)) return true;
+    return /(帮我|给我|去把|去帮|先去|快把|麻烦).{0,10}(挖|砍|采|收|种|建|造|做|修|存|丢|扔|开箱|拿|放|打|睡|过来|跟着)/.test(m);
+}
+
+// Chat replies should read like one line from a real player, not a paragraph.
+const REPLY_MAX = 30;
+const SKILL_HINT = {
+    goto: '走路', goto_player: '找人', collect: '挖东西', dig: '挖方块', craft: '合成',
+    place: '放方块', pickup: '捡东西', chest: '开箱', store: '存东西', smelt: '烧东西',
+    clear_furnace: '取炉子', eat: '吃东西', attack: '打架', flee: '跑路', surface: '上岸',
+    sleep: '睡觉', terrain: '看地形', scan: '扫地形', toss: '丢东西', equip: '换装备',
+};
+
+function clipReply(text, max = REPLY_MAX) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!t) return '';
+    const chars = Array.from(t);
+    if (chars.length <= max) return t;
+    const head = chars.slice(0, max).join('');
+    const cut = Math.max(head.lastIndexOf('。'), head.lastIndexOf('！'), head.lastIndexOf('？'), head.lastIndexOf('，'), head.lastIndexOf('；'));
+    if (cut >= 8) return head.slice(0, cut + 1);
+    return head.slice(0, max - 1) + '…';
 }
 
 class Dialogue {
@@ -264,9 +289,10 @@ class Dialogue {
         const status = this.onStatus?.() || {};
         const t = status.task;
         const p = pos(state);
-        const base = `位置(${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)})，血量${state?.health}，饥饿${state?.food}`;
-        if (!t || t.status === 'idle') return `当前没有任务；${base}。`;
-        return `当前任务：${String(t.goal || '').slice(0, 80)}（${t.status}，第 ${(t.cursor || 0) + 1}/${t.planLength || 0} 步）；${base}。`;
+        const where = `${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}`;
+        if (!t || t.status === 'idle') return clipReply(`没任务，血${state?.health}饿${state?.food}，在${where}。`);
+        const hint = SKILL_HINT[t.current?.skill] || '干活';
+        return clipReply(`正在${hint}，第${(t.cursor || 0) + 1}/${t.planLength || 1}步。`);
     }
 
     async reply(sender, message, state, { fromBridge = false } = {}) {
@@ -277,10 +303,10 @@ class Dialogue {
         }
         if (/(停下|停止|别动|别干|取消|先休息|不用做了|算了)/.test(msg)) {
             await this.onStop?.('player stop');
-            return { text: '好，停下了。', action: 'stop' };
+            return { text: '好，停了。', action: 'stop' };
         }
         if (/(过来|来我|来这|跟我)/.test(msg)) {
-            if (fromBridge) return { text: 'QQ 这边过不去，得在游戏里叫我。', action: 'none' };
+            if (fromBridge) return { text: 'QQ 里够不着，游戏里叫我。', action: 'none' };
             await this.onGoal?.(`走到玩家 ${sender} 身边`, sender);
             return { text: '好，我过来。', action: 'goal' };
         }
@@ -315,6 +341,8 @@ class Dialogue {
             '你是 Minecraft 玩家 DaFeiYu（大肥鱼），有完整的身体和工具（通过 MCP body 执行）。',
             '你能开箱子、存/取物、丢东西、采集、合成、放置、战斗、睡觉、走路。',
             '只有玩家明确要求你去做一件事时，才调用 start_task；评价、感慨、陈述（例如“挖矿还是如此硬核”）不要调用工具，正常聊天。',
+            '玩家说“我要附魔台/帮我做个箱子/给我弄把铁镐/先把手头的矿挖完”这类具体 MC 请求，就是明确任务，必须调用 start_task，不要只回“嗯，我在”。',
+            '玩家说“先做手头的 X/继续 X”时，start_task 的 goal 直接写“继续X”，不要改去做别的事；不确定就调 get_status 看当前任务。',
             '不要回答“我没有手/我发不出去/我做不到”。玩家明确说停/取消时才调用 stop_task。',
             '像普通群友/老玩家，简体中文，短；不说 AI 腔，不发进度条，不列清单。',
             `当前状态：${compactState(state)}`,
@@ -365,7 +393,13 @@ class Dialogue {
                 const cur = String(statusObj.task?.goal || '当前任务').slice(0, 80);
                 return { text: `当前正在做${cur}。要换目标请说“改成…”。`, action: 'none' };
             }
-            if (!text || /调用失败|context length|brain disconnected/i.test(text)) text = '嗯，我在。';
+            if (!text || /调用失败|context length|brain disconnected/i.test(text)) {
+                if (allowStart && looksLikeAction(message)) {
+                    await this.onGoal?.(message, sender);
+                    return { text: `好，我去${message}。`, action: 'goal' };
+                }
+                return { text: '刚卡了一下，你再说一遍？', action: 'chat' };
+            }
             return { text: text.slice(0, 160), action: 'chat' };
         } catch (err) {
             log(`[dialogue] error: ${err?.message || err}`);
@@ -373,7 +407,7 @@ class Dialogue {
                 await this.onGoal?.(message, sender).catch(() => {});
                 return { text: `好，我去${message}。`, action: 'goal' };
             }
-            return { text: '嗯，我在。', action: 'chat' };
+            return { text: '刚卡了一下，你再说一遍？', action: 'chat' };
         }
     }
 }
