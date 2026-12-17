@@ -40,6 +40,8 @@ function loadEnvOverride(file) {
 }
 loadEnvOverride('/etc/mc-body-target.env');
 loadEnvOverride('/etc/mc-clubcraft-auth.env');
+loadEnvOverride('/opt/mc/claude-exec/body-target.env');
+loadEnvOverride('/opt/mc/claude-exec/clubcraft-auth.env');
 
 const HOST = process.env.MC_HOST || '127.0.0.1';
 const PORT = Number(process.env.MC_PORT || 25565);
