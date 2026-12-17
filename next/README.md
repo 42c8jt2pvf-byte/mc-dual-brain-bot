@@ -4,6 +4,7 @@
 **聊天 → 任务 → 技能 → 世界校验 → checkpoint** 做成一个可恢复的运行时。
 
 - 架构说明：[../docs/ARCHITECTURE-V7.md](../docs/ARCHITECTURE-V7.md)
+- 技能库 / 插件转换层：[../docs/SKILL-LIBRARY.md](../docs/SKILL-LIBRARY.md)
 - 审计报告：[../docs/ARCHITECTURE-AUDIT-2026-12-17.md](../docs/ARCHITECTURE-AUDIT-2026-12-17.md)
 - 线上复审（双话/任务链/熔炉/安全）：[../docs/ARCHITECTURE-REVIEW-2026-12-17-V7.md](../docs/ARCHITECTURE-REVIEW-2026-12-17-V7.md)
 
@@ -13,10 +14,12 @@
 next/brain-v7/
   brain_v7.mjs         # 入口：Dialogue + Planner + Safety + HTTP + SSE
   task_runner.mjs      # 任务状态机 / checkpoint / generation 隔离
-  skills.mjs           # typed skills + JSON Schema + verify
+  skills.mjs           # 技能汇总：SKILLS / plannerCatalog / planToolSchema
+  skills/              # 技能族：mining/tools/movement/combat/farming/storage/crafting/plugins
+  skill_library.mjs    # 技能库：向量检索 + 成功率先验 + 落盘
   body_client.mjs      # MCP client + BodyBus（单写者/优先级/抢占）
   mc_memory_store.mjs  # SQLite 记忆（复用 v6 的表结构）
-  test/                # 6 个离线测试 + 1 个 fake body/model e2e
+  test/                # 离线单测 + fake body/model e2e
   deploy/              # systemd unit / drop-in
 ```
 
@@ -25,10 +28,11 @@ next/brain-v7/
 ```bash
 cd next/brain-v7
 npm install            # 只装 openai
-node --test test/*.test.mjs
+npm test               # = node --test（Node 24 自动发现 test/*.test.mjs）
 ```
 
-预期 7 个测试全绿。e2e 会起一个 fake body（MCP + SSE）和一个 fake OpenAI，不需要 Minecraft 服务器。
+当前 119 项离线测试全绿（技能族、假成功拒绝、注册表、任务状态机、e2e）。
+e2e 会起一个 fake body（MCP + SSE）和一个 fake OpenAI，不需要 Minecraft 服务器。
 
 ## 运行
 
