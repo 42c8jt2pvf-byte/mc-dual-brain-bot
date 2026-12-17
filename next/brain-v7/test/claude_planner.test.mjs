@@ -60,6 +60,33 @@ test('ClaudeCodePlanner surfaces Claude is_error instead of executing a bad plan
     );
 });
 
+test('ClaudeCodePlanner drops eat when hunger is already full', async () => {
+    const planner = new ClaudeCodePlanner({
+        run: async () => ({
+            stdout: JSON.stringify({
+                result: '{"done":false,"steps":[{"skill":"eat","args":{}},{"skill":"dig","args":{"x":1,"y":64,"z":2}}]}',
+            }),
+        }),
+    });
+    const out = await planner.next({
+        mode: 'new', goal: '躲起来', state: { health: 6, food: 20, inventory: {} },
+    });
+    assert.deepEqual(out.steps.map(s => s.skill), ['dig']);
+    assert.match(out.summary, /丢弃满饥饿/);
+});
+
+test('ClaudeCodePlanner rejects an eat-only plan at full hunger', async () => {
+    const planner = new ClaudeCodePlanner({
+        run: async () => ({
+            stdout: JSON.stringify({ result: '{"done":false,"steps":[{"skill":"eat","args":{}}]}' }),
+        }),
+    });
+    await assert.rejects(
+        () => planner.next({ mode: 'new', goal: 'x', state: { food: 20 } }),
+        /只给了 eat/,
+    );
+});
+
 test('buildClaudePrompt includes real state and failure note', () => {
     const prompt = buildClaudePrompt({
         mode: 'repair', goal: '砍树', state: { health: 7, food: 12, position: { x: 1, y: 2, z: 3 } },

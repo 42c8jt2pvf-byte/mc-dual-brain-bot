@@ -16,6 +16,7 @@ export const CLAUDE_PLAN_SYSTEM = [
     '硬规则：',
     '1) 1~5 步；每步只能用一个技能；args 必须符合该技能参数。',
     '2) 先自保：血量<=10 或饥饿<=6 先 eat；在水里/缺氧先 surface；敌对<=6 且血量<=12 先 flee。',
+    '2b) 饥饿>=18 时绝对不要 eat（吃了也不回血）；血量低但饥饿满时先 flee/建掩体，不要浪费一步在 eat。',
     '3) 不重复已完成的事；只根据给出的真实状态和失败历史规划。',
     '4) 需要材料先 collect/craft；需要空地/农田/建筑先 terrain；箱子位置必须来自状态或扫描结果。',
     '5) 禁止作弊、斜杠命令、/give、/setblock、/fill、RCON；只能靠背包和真实方块。',
@@ -160,6 +161,16 @@ export class ClaudeCodePlanner {
         }
         const text = envelope?.result ?? res?.stdout ?? '';
         const out = parseClaudePlan(text);
+        // Deterministic guard: eating at full hunger wastes the first step and
+        // used to make the model loop on `eat` while a zombie was nearby.
+        if (Number(ctx.state?.food ?? 20) >= 18) {
+            const before = out.steps.length;
+            out.steps = out.steps.filter(s => s.skill !== 'eat');
+            if (!out.done && out.steps.length === 0) {
+                throw new Error(`Claude 在饥饿 ${ctx.state?.food}/20 时只给了 eat，已丢弃`);
+            }
+            if (out.steps.length !== before) out.summary = `${out.summary}（已丢弃满饥饿时的 eat）`.slice(0, 180);
+        }
         this.lastPlan = out;
         this.trace('claude.plan', {
             mode: ctx.mode, goal: ctx.goal, out,
