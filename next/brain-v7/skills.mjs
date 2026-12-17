@@ -582,18 +582,19 @@ export const SKILLS = {
     },
     use_plugin: {
         tool: 'use_plugin',
-        description: '运行纯生存白名单插件：chest_organizer / wheat_bread_auto。',
+        description: '运行已注册的热加载生存插件。plugin_name 必须来自 planner 里的实时插件列表（整理箱子/赶动物繁殖/收麦做面包等），params 按插件说明传。',
         schema: {
             type: 'object',
             properties: {
-                plugin_name: { type: 'string', enum: ['chest_organizer', 'wheat_bread_auto', 'auto_eat_heal'] },
+                plugin_name: { type: 'string' },
                 params: { type: 'object' },
             },
             required: ['plugin_name'],
             additionalProperties: false,
         },
         verify(before, after, args, result) {
-            return { ok: notFailed(result?.text), reason: `插件 ${args.plugin_name} 返回` };
+            const text = String(result?.text || '');
+            return { ok: text.length > 0 && notFailed(text), reason: text.slice(0, 160) || `插件 ${args.plugin_name} 没有返回内容` };
         },
     },
 };

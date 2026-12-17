@@ -13,7 +13,7 @@ import { skillByName, validateSchema, distance, pos } from './skills.mjs';
 class PausedError extends Error {}
 
 export class TaskRunner {
-    constructor({ body, bus, planner, memory, trace, stateDir, log = console.log, onNotify = () => {} }) {
+    constructor({ body, bus, planner, memory, trace, stateDir, log = console.log, onNotify = () => {}, onPluginResult = () => {} }) {
         this.body = body;
         this.bus = bus;
         this.planner = planner;
@@ -22,6 +22,7 @@ export class TaskRunner {
         this.stateDir = stateDir;
         this.log = log;
         this.onNotify = onNotify;
+        this.onPluginResult = onPluginResult;
         this.task = null;
         this.generation = 0;
         this.loopGen = -1;
@@ -43,6 +44,7 @@ export class TaskRunner {
         if (!last) return null;
         return {
             skill: last.skill,
+            args: last.args || {},
             ok: Boolean(last.ok),
             reason: String(last.reason || '').slice(0, 120),
         };
@@ -305,6 +307,9 @@ export class TaskRunner {
                     before: this.compactState(before), after: this.compactState(after), attempt, ms,
                 };
                 this.trace('task.step', record);
+                if (step.skill === 'use_plugin' && step.args?.plugin_name) {
+                    try { this.onPluginResult(step.args.plugin_name, Boolean(verdict.ok), verdict.reason); } catch {}
+                }
                 if (verdict.ok) return record;
                 last = record;
                 this.log(`[task] step ${step.skill} attempt ${attempt + 1} failed: ${verdict.reason}`);

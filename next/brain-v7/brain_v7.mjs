@@ -17,6 +17,8 @@ import {
 } from './skills.mjs';
 import { TaskRunner } from './task_runner.mjs';
 import { McMemoryStore } from './mc_memory_store.mjs';
+import { classifyChat, stripUrgency, statusLine, whyLine, correctiveRule } from './chat_control.mjs';
+import { parsePluginList, rankPlugins, pluginPrompt, PluginStats } from './plugin_router.mjs';
 
 const CFG = {
     bodyUrl: process.env.BODY_MCP_URL || 'http://127.0.0.1:38765',
@@ -101,7 +103,10 @@ function stateForPrompt(state) {
 // ---------------------------------------------------------------- planner
 
 class Planner {
-    constructor() { this.lastPlan = null; }
+    constructor({ pluginText = () => '' } = {}) {
+        this.lastPlan = null;
+        this.pluginText = pluginText;
+    }
 
     routinePlan(goal, state) {
         const g = String(goal || '');
@@ -145,7 +150,9 @@ class Planner {
             '8) 严禁作弊、斜杠命令、RCON、/fill、/setblock、/give；只能靠背包和真实方块。',
             '9) 目标完成时 done=true；未完成就给出下一小段可验证步骤。失败会带着真实原因让你重规划。',
             '10) 熔炉/箱子坐标必须来自 scan_area、get_state 或上一步真实结果，不许猜。clear_furnace 传了坐标就只查那一台，坐标不对会直接报错。',
+            '11) 有现成插件能更快完成时用 use_plugin，plugin_name 必须来自下面的实时插件列表；不要编造插件名。',
             plannerCatalog(),
+            this.pluginText(ctx.goal),
         ].join('\n');
         const user = [
             `模式：${ctx.mode}`,
@@ -299,23 +306,54 @@ class Dialogue {
 
     statusText(state) {
         const status = this.onStatus?.() || {};
-        const t = status.task;
         const p = pos(state);
-        const where = `${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}`;
-        if (!t || t.status === 'idle') return clipReply(`没任务，血${state?.health}饿${state?.food}，在${where}。`);
-        const hint = SKILL_HINT[t.current?.skill] || '干活';
-        return clipReply(`正在${hint}，第${(t.cursor || 0) + 1}/${t.planLength || 1}步。`);
+        return clipReply(statusLine({
+            state,
+            task: status.task,
+            lastStep: status.lastStep,
+            skillHint: (s) => SKILL_HINT[s] || '干活',
+            where: `${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}`,
+        }));
+    }
+
+    whyText(state) {
+        const status = this.onStatus?.() || {};
+        return clipReply(whyLine({
+            task: status.task,
+            lastStep: status.lastStep,
+            skillHint: (s) => SKILL_HINT[s] || '干活',
+        }));
     }
 
     async reply(sender, message, state, { fromBridge = false } = {}) {
         const msg = String(message || '').trim();
         if (!msg) return { text: '', action: 'none' };
-        if (/^(状态|进度|在干嘛|在做什么|怎么样了|到哪了)/.test(msg)) {
-            return { text: this.statusText(state), action: 'status' };
-        }
-        if (/(停下|停止|别动|别干|取消|先休息|不用做了|算了)/.test(msg)) {
+        const intent = classifyChat(msg);
+        if (intent.stop) {
             await this.onStop?.('player stop');
             return { text: '好，停了。', action: 'stop' };
+        }
+        // Status/why questions are answered from the runner's real state, never
+        // from the LLM's imagination, and never wait behind a task step.
+        if (intent.status) return { text: this.statusText(state), action: 'status' };
+        if (intent.why) return { text: this.whyText(state), action: 'why' };
+        if (intent.corrective && !/(改成|换成|去|继续|先)/.test(msg)) {
+            const rule = correctiveRule(sender, msg);
+            memory.remember({ category: 'rule', content: rule, player: sender, importance: 9 });
+            trace('chat.feedback', { sender, message: msg.slice(0, 160), rule });
+            return { text: '记住了，按你说的来。', action: 'rule' };
+        }
+        // Urgent commands bypass the dialogue queue: the player asked for it now,
+        // not after the current LLM turn. Safety still preempts the body at 100.
+        if (intent.urgent && looksLikeAction(msg)) {
+            const goal = stripUrgency(msg);
+            if (goal) {
+                await this.onGoal?.(goal, sender, { urgent: true });
+                return { text: '马上。', action: 'goal' };
+            }
+        }
+        if (intent.urgent && !looksLikeAction(msg)) {
+            return { text: '在，马上。', action: 'chat' };
         }
         if (/(过来|来我|来这|跟我)/.test(msg)) {
             if (fromBridge) return { text: 'QQ 里够不着，游戏里叫我。', action: 'none' };
@@ -324,7 +362,7 @@ class Dialogue {
         }
         const status = this.onStatus?.() || {};
         const busy = Boolean(status.task && status.task.status !== 'idle');
-        const explicitReplace = /(改成|换成|先做|先别|取消|停止|别做|改目标|目标[:：]|过来|停下)/.test(msg);
+        const explicitReplace = /(改成|换成|先做|先别|取消|停止|别做|改目标|目标[:：]|过来|停下)/.test(msg) || intent.urgent;
         const allowStart = !busy || explicitReplace;
         if (this.busy) {
             if (this.queue.length >= 4) return { text: '', action: 'none' };
@@ -593,7 +631,22 @@ class SafetyMonitor {
 
 // ---------------------------------------------------------------- wiring
 
-const planner = new Planner();
+const pluginStats = new PluginStats(path.join(CFG.stateDir, 'plugin_stats.json'));
+let pluginCatalog = [];
+
+async function refreshPluginCatalog() {
+    try {
+        const res = await body.call('list_plugins', {}, { timeoutMs: 8000 });
+        pluginCatalog = parsePluginList(res.text);
+        log(`[plugins] catalog=${pluginCatalog.length}: ${pluginCatalog.map(p => p.name).join(', ')}`);
+    } catch (err) {
+        log(`[plugins] list failed: ${err?.message || err}`);
+    }
+}
+
+const planner = new Planner({
+    pluginText: (goal) => pluginPrompt(rankPlugins(goal, pluginCatalog, pluginStats.data, 5)),
+});
 const safety = new SafetyMonitor();
 let chatBusy = false;
 const chatQueue = [];
@@ -603,12 +656,19 @@ const runner = new TaskRunner({
     body, bus, planner, memory, trace,
     stateDir: CFG.stateDir,
     log,
+    onPluginResult: (name, ok, reason) => pluginStats.record(name, ok, reason),
     onNotify: async (text) => {
         const state = await body.getState().catch(() => null);
         if (state?.onlineHumans?.length) {
             try { await bus.run('chat', { message: String(text).slice(0, 160) }, { priority: 40, timeoutMs: 10000 }); } catch {}
         }
-        memory.remember({ category: 'task', content: String(text).slice(0, 200), importance: 6 });
+        const failed = /^任务失败|失败：/.test(String(text));
+        memory.remember({
+            category: failed ? 'lesson' : 'task',
+            content: String(text).slice(0, 200),
+            importance: failed ? 8 : 6,
+        });
+        if (failed) trace('self.learn', { lesson: String(text).slice(0, 200) });
     },
 });
 
@@ -626,6 +686,21 @@ async function handleChat(sender, message, { fromBridge = false } = {}) {
     const name = String(sender || '').trim();
     const msg = String(message || '').trim();
     if (!name || !msg || IGNORED_SENDERS.has(name)) return [];
+    const intent = classifyChat(msg);
+    trace('chat.intent', { sender: name, message: msg.slice(0, 160), intent });
+    // Urgent commands do not wait behind another player's LLM turn. Dialogue
+    // still routes them through the deterministic urgent branch.
+    if (intent.urgent) {
+        const state = await body.getState({ fresh: true });
+        if (!state?.connected) return ['（大肥鱼当前还没连上 MC 服务器）'];
+        const out = await dialogue.reply(name, msg, state, { fromBridge });
+        if (!out.text) return [];
+        if (!fromBridge) await dialogue.say(out.text).catch(() => {});
+        lastChatReply = out.text;
+        memory.recordDialogue(name, msg, out.text);
+        trace('chat.answer', { sender: name, intent, action: out.action, text: out.text.slice(0, 160) });
+        return [out.text];
+    }
     if (chatBusy) {
         if (chatQueue.length >= 4) return [];
         return new Promise(resolve => chatQueue.push({ name, msg, fromBridge, resolve }));
@@ -641,6 +716,7 @@ async function handleChat(sender, message, { fromBridge = false } = {}) {
         }
         lastChatReply = out.text;
         memory.recordDialogue(name, msg, out.text);
+        trace('chat.answer', { sender: name, intent, action: out.action, text: out.text.slice(0, 160) });
         return [out.text];
     } catch (err) {
         log(`[chat] error: ${err?.message || err}`);
@@ -765,8 +841,10 @@ async function subscribeEvents() {
 async function boot() {
     log(`[brain-v7] boot model=${CFG.model} body=${CFG.bodyUrl} port=${CFG.port}`);
     await body.init();
+    await refreshPluginCatalog();
     const required = ['get_state', 'chat', 'stop_action', 'eat_food', 'go_to_surface', 'go_to_position',
-        'collect_blocks', 'craft_item', 'place_block', 'dig_block', 'chest_action', 'sleep_in_bed', 'move_away'];
+        'collect_blocks', 'craft_item', 'place_block', 'dig_block', 'chest_action', 'sleep_in_bed', 'move_away',
+        'list_plugins', 'use_plugin'];
     const missing = required.filter(t => !body.hasTool(t));
     if (missing.length) log(`[brain-v7] WARNING missing body tools: ${missing.join(', ')}`);
     log(`[brain-v7] body tools=${body.tools.length}; memory=${JSON.stringify(memory.getStats())}`);
