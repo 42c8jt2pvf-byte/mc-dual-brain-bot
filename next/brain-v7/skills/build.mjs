@@ -41,6 +41,12 @@ export const buildSkills = {
             if (new RegExp(`已有方块\\s*${args.block_name}(\\s|，|。|$)`).test(text)) {
                 return { ok: true, reason: `目标位置已有 ${args.block_name}` };
             }
+            // The body's place_block fallback places the item itself and reports
+            // the coordinates. The inventory snapshot can still be one tick
+            // behind, so trust this explicit typed-tool confirmation.
+            if (text.includes('手动放置') && text.includes(args.block_name)) {
+                return { ok: true, reason: `${args.block_name} 已由 body 手动放置确认` };
+            }
             return { ok: false, reason: `${args.block_name} 背包变化 ${delta}；${text.slice(0, 80)}` };
         },
     }),
@@ -58,7 +64,12 @@ export const buildSkills = {
         },
         verify(before, after, args, result) {
             const delta = inventoryDelta(before, after, 'torch');
-            return { ok: delta < 0 || /已放置|插上/.test(textOf(result)), reason: `火把背包变化 ${delta}` };
+            const text = textOf(result);
+            // place_torch_here may fall back to the body's own place_block,
+            // which reports "已在 (...) 手动放置 ..."; the inventory snapshot
+            // can lag one tick, so accept that explicit confirmation too.
+            const placed = /已放置|插上|手动放置/.test(text);
+            return { ok: delta < 0 || placed, reason: `火把背包变化 ${delta}` };
         },
     }),
 
