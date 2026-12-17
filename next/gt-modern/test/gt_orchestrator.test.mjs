@@ -175,6 +175,7 @@ test('a no-op body cannot pass any authoritative world action', async () => {
         ['gui_click', { label: 'start' }],
         ['gui_key', { key: 'E' }],
         ['gui_type', { text: '1' }],
+        ['goto_player', { name: 'DaFeiYu' }],
     ];
     for (const [action, args] of cases) {
         const q = new GTOrchestrator({ body: mkBody(), pack });
@@ -253,6 +254,12 @@ test('an oversized machine batch is rejected instead of allocating a huge step l
     assert.equal(out.ok, false);
     assert.equal(out.code, 'plan_failed');
     assert.match(out.reason, /上限/);
+
+    const vanilla = q.stepsFromPlan({
+        steps: [{ kind: 'craft', recipeId: 'minecraft:stick', machine: 'minecraft:crafting_table', count: 64 * 513, inputs: [], outputs: [] }],
+    });
+    assert.equal(vanilla.length, 1);
+    assert.equal(vanilla[0].oversized, true);
 });
 
 test('sleep needs a Pack night -> morning transition', async () => {

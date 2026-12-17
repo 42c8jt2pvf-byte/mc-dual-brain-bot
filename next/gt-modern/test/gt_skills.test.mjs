@@ -7,7 +7,7 @@ import {
 } from '../contract/v1/types.mjs';
 import {
     GT_SKILLS, GT_SKILL_NAMES, skillByName, validateArgs, machineShapeError,
-    powerVerdict, waitSatisfied, recipeMaterialNeeds, machineProof,
+    powerVerdict, waitSatisfied, recipeMaterialNeeds, machineProof, machineIdleError,
 } from '../brain/gt_skills.mjs';
 
 const P = { x: 10, y: 64, z: 5 };
@@ -877,6 +877,33 @@ test('gt_craft machine verify rejects a no-op insert with already-complete progr
     assert.equal(verdict.ok, false);
     assert.ok(verdict.checks.some((c) => c.name === 'machine_inserted:gtceu:raw_copper' && c.ok === false), JSON.stringify(verdict.checks));
     assert.ok(verdict.checks.some((c) => c.name === 'machine_progress_transition' && c.ok === false), JSON.stringify(verdict.checks));
+});
+
+test('machineIdleError blocks a busy, progressing or already-loaded machine', () => {
+    assert.equal(machineIdleError(makeMachine()), null);
+    assert.match(machineIdleError(makeMachine({ progress: 100, maxProgress: 200 })), /加工/);
+    assert.match(machineIdleError(makeMachine({ status: 'working' })), /不是空闲/);
+    assert.match(machineIdleError(makeMachine({ inputs: [mkSlot(0, { id: 'gtceu:raw_copper', count: 1 })] })), /已有/);
+    assert.equal(machineIdleError(makeMachine({ progress: 200, maxProgress: 200 })), null, 'a finished, empty machine is idle');
+});
+
+test('gt_craft refuses to start on a machine that is already processing', async () => {
+    const recipe = makeRecipe({
+        id: 'gtceu:macerator/raw_copper', type: 'gtceu:macerator', machine: 'gtceu:lv_macerator', tier: 'LV',
+        euPerTick: 2, durationTicks: 200,
+        inputs: [{ item: 'gtceu:raw_copper', count: 1, chance: 1, catalyst: false }],
+        outputs: [{ item: 'gtceu:crushed_copper_ore', count: 2, chance: 1 }],
+    });
+    const world = openMachineWorld({ player: [{ id: 'gtceu:raw_copper', count: 1 }, null] });
+    world.inventorySlots[36] = mkSlot(36, { id: 'gtceu:raw_copper', count: 1 });
+    world.machines[0].progress = 100;
+    world.machines[0].maxProgress = 200;
+    world.recipe = recipe;
+    const ctx = makeCtx(world);
+    const result = await skillByName('gt_craft').run(ctx, { recipeId: recipe.id, count: 1, position: { ...P } }, {});
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /加工/);
+    assert.equal(world.acts.length, 0, 'no click may be sent to a busy machine');
 });
 
 test('machineProof passes the body dimension and rejects a cross-dimension machine', async () => {

@@ -363,6 +363,31 @@ export function machineShapeError(machine) {
 }
 
 /**
+ * M1 has no machine-ownership field in the Pack schema. Refuse to start on a
+ * machine that is visibly busy or already holds items: otherwise another
+ * player's input/output can be mistaken for ours.
+ */
+export function machineIdleError(machine) {
+    if (!isObj(machine)) return '机器不可读';
+    const status = String(machine.status ?? '').toLowerCase();
+    if (status && !['idle', 'off', 'ready', 'none'].includes(status)) {
+        return `机器状态 "${machine.status}" 不是空闲，M1 拒绝与其它任务共用机器`;
+    }
+    const progress = Number(machine.progress);
+    const max = Number(machine.maxProgress);
+    if (Number.isFinite(progress) && progress > 0
+        && (!Number.isFinite(max) || max <= 0 || progress < max)) {
+        return `机器仍在加工（progress ${progress}/${machine.maxProgress}），M1 拒绝开工`;
+    }
+    const occupied = [...(machine.inputs || []), ...(machine.outputs || [])]
+        .filter((slot) => slot && slot.empty !== true && slot.item);
+    if (occupied.length > 0) {
+        return `机器输入/输出槽已有 ${occupied.length} 个物品，M1 拒绝与其它任务共用机器`;
+    }
+    return null;
+}
+
+/**
  * Authoritative machine read: Pack `/machine` only. The body's `state.machines`
  * is a hint and must never be relabeled as Pack evidence (CONTRACT §3.1).
  */
@@ -1511,6 +1536,11 @@ async function runMachineCraft(ctx, args, recipe, result, { signal } = {}) {
     const power = powerVerdict(machineAtStart.machine, recipe);
     if (!power.ok) {
         result.reason = `供电检查不通过：${power.reason}`;
+        return result;
+    }
+    const idleErr = machineIdleError(machineAtStart.machine);
+    if (idleErr) {
+        result.reason = idleErr;
         return result;
     }
 

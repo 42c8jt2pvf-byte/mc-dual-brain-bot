@@ -95,7 +95,7 @@ Pack 玩家在线，**不把它算作服务端证据**。
 | 契约 | `contract/CONTRACT.md`、`contract/v1/types.mjs` | 15/15 |
 | 长任务队列 | `brain/mission_queue.mjs` | 23/23 |
 | 配方 DAG | `brain/gt_planner.mjs` | 22/22 |
-| GT 技能 | `brain/gt_skills.mjs` | 42/42 |
+| GT 技能 | `brain/gt_skills.mjs` | 44/44 |
 | 编排器 | `brain/gt_orchestrator.mjs` | 17/17 |
 | Body 客户端 + 模拟器 | `body/client.mjs`、`body/simulator.mjs`、`body/adapter.mjs` | 18/18 |
 | Pack 只读客户端 | `pack/client.mjs`、`pack/snapshot.mjs` | 24/24 |
@@ -104,7 +104,7 @@ Pack 玩家在线，**不把它算作服务端证据**。
 | 编排器 + 真 PackClient E2E | `test/orchestrator_packclient.test.mjs` | 1/1 |
 | 规划器 → gt_craft → 机器 E2E | `test/planner_to_machine_sim.test.mjs` | 2/2 |
 
-合计 `node --test` **169/169 通过**（168 个断言用例 + `test/fixtures/machine-sim.mjs`
+合计 `node --test` **171/171 通过**（170 个断言用例 + `test/fixtures/machine-sim.mjs`
 被 runner 计入的一个文件级条目）。这些是**离线契约/模拟测试**，不是
 真实 GT Modern 服上的验收；`mods/` 目前是集成规格，尚未编译/进服。
 第一台机器 E2E 用的是 `createSimulator` + 一个由模拟器状态驱动的假 Pack；真实 GTCEu
@@ -159,7 +159,9 @@ Pack 玩家在线，**不把它算作服务端证据**。
 - 验收失败时不再把技能的成功文案（“已按 … 合成”）写进 mission.reason，失败原因优先
   用失败 check 的明细；
 - 原版工作台批量超过 64 时按 64 拆步；机器批量超过 512 步直接 `plan_failed`，
-  避免按 goal 数量分配巨大步骤数组；
+  避免按 goal 数量分配巨大步骤数组；`goto_player` 在 M1 也 fail-closed；
+- 机器开工前要求空闲且输入/输出槽为空，拒绝在别人正在加工或已有物料的机器上开工；
+  机器合成同样用 Pack `/players` 的净材料消耗与产物增量做权威对账；
 - `restore` 拒绝“非终态但 cursor 已在末尾”的任务，避免恢复后永远 `empty_step`。
 
 这些仍然是**离线**证据；真实 GT Modern 的 M1/M2 必须按 `ROADMAP.md` 的 G1–G5 重跑。

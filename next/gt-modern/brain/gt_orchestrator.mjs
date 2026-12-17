@@ -241,6 +241,14 @@ export class GTOrchestrator {
                 // split larger vanilla batches instead of planning a step that
                 // is guaranteed to fail precheck.
                 if (!needsMachine && count > 64) {
+                    if (count > 64 * MAX_MISSION_STEPS) {
+                        return [{
+                            action: 'unresolved_step',
+                            args: { planStep: s },
+                            expect: `原版批量 ${count} 超过 M1 单任务上限 ${64 * MAX_MISSION_STEPS}`,
+                            oversized: true,
+                        }];
+                    }
                     const chunks = [];
                     const total = Math.ceil(count / 64);
                     let left = count;
@@ -328,8 +336,8 @@ export class GTOrchestrator {
         if (pre) return { ok: false, code: 'precheck', reason: String(pre), checks: [check('precheck', false, 'body', pre)] };
 
         // gt_craft's body inventory is a claim; the server-side player inventory
-        // is the authority for a crafting-table recipe. Capture it before the
-        // skill runs so verify can compare both sides.
+        // is the authority for both crafting-table and machine crafts. Capture
+        // it before the skill runs so verify can compare both sides.
         const packPlayerBefore = step.skill === 'gt_craft' ? await this.safePackPlayer(before) : null;
         const ctx = this.context(mission, step);
         let result;
@@ -346,7 +354,7 @@ export class GTOrchestrator {
             verify = { ok: false, checks: [check('verify_exception', false, 'body', String(err?.message || err))], reason: '验收异常' };
         }
         const checks = [...(verify.checks || [])];
-        if (step.skill === 'gt_craft' && result?.recipe && result?.path !== 'machine') {
+        if (step.skill === 'gt_craft' && result?.recipe) {
             const packPlayerAfter = await this.safePackPlayer(after);
             checks.push(...this.craftPackChecks(packPlayerBefore, packPlayerAfter, result.recipe, Number(args.count) || 0));
         }
@@ -376,7 +384,7 @@ export class GTOrchestrator {
         // These need Pack endpoints that M1 does not have (entity health, equipment,
         // item effects, GUI/config readback). Refuse before dispatching a physical
         // action instead of executing and then failing acceptance.
-        if (['attack', 'use_item', 'equip', 'gui_click', 'gui_key', 'gui_type'].includes(kind)) {
+        if (['attack', 'use_item', 'equip', 'gui_click', 'gui_key', 'gui_type', 'goto_player'].includes(kind)) {
             return { ok: false, code: 'unsupported_m1', reason: `${kind} 在 M1 没有 Pack 权威回读，拒绝派发`, checks: [] };
         }
         const args = isObj(step.args) ? step.args : {};
@@ -508,7 +516,7 @@ export class GTOrchestrator {
         }
     }
 
-    /** Pack-authoritative inventory deltas for a crafting-table recipe. */
+    /** Pack-authoritative inventory deltas for a craft (table or machine). */
     craftPackChecks(beforePlayer, afterPlayer, recipe, count) {
         const checks = [];
         if (!beforePlayer?.inventory || !afterPlayer?.inventory) {
