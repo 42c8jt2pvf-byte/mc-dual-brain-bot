@@ -459,7 +459,7 @@ class SafetyMonitor {
             await this.act(hazard, state);
             return;
         }
-        if (runner.paused && runner.pauseReason === 'safety') {
+        if (runner.paused && String(runner.pauseReason || '').startsWith('safety')) {
             runner.resume('safety cleared');
         }
         this.lastHazard = '';
@@ -484,6 +484,14 @@ class SafetyMonitor {
                 const res = await bus.run('go_to_surface', {}, { priority: 100, timeoutMs: 30000 });
                 log(`[safety] surface: ${String(res.text || '').slice(0, 100)}`);
                 trace('safety.act', { kind, result: String(res.text || '').slice(0, 200) });
+                // If we surfaced but are still in water, swim sideways toward land
+                // instead of bobbing in the same water column forever.
+                const st = await body.getState({ fresh: true }).catch(() => null);
+                if (st?.env?.inWater && Number(st.env.oxygen || 20) < 14) {
+                    const mv = await bus.run('move_away', { distance: 16 }, { priority: 100, timeoutMs: 30000 });
+                    log(`[safety] surface->land: ${String(mv.text || '').slice(0, 100)}`);
+                    trace('safety.act', { kind: 'surface_land', result: String(mv.text || '').slice(0, 200) });
+                }
             } else if (kind === 'flee') {
                 this.last.flee = Date.now();
                 const res = await bus.run('move_away', { distance: 14 }, { priority: 100, timeoutMs: 30000 });
