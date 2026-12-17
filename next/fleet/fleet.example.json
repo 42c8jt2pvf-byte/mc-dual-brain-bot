@@ -1,0 +1,18 @@
+{
+  "root": "./instances",
+  "sharedPlugins": "./shared/plugins",
+  "bodyBasePort": 39000,
+  "brainBasePort": 40000,
+  "instances": [
+    {
+      "id": "dfy-01",
+      "username": "DaFeiYu01",
+      "server": { "host": "mc-a.example.com", "port": 25565, "version": "1.21.6" }
+    },
+    {
+      "id": "dfy-02",
+      "username": "DaFeiYu02",
+      "server": { "host": "mc-b.example.com", "port": 25565, "version": "1.21.6" }
+    }
+  ]
+}
