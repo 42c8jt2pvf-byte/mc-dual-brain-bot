@@ -65,16 +65,19 @@ node --experimental-sqlite brain_v7.mjs
 |---|---|---|
 | GET | `/health` | 存活 + body/model |
 | GET | `/status` | 任务状态、安全状态、记忆统计 |
-| GET | `/dashboard` | 状态 + 计划 + 最近对话 |
+| GET | `/dashboard` | 状态 + 计划 + 排班表 + 最近对话（大肥鱼单页中控台数据源） |
+| GET | `/schedule` | 动态排班表：优先级、条件、下次到期、上次结果 |
 | GET | `/trace?n=50` | JSONL trace 尾部 |
 | POST | `/say` | `{from,message}` → `{replies}`；游戏内/QQ 都走这里 |
-| POST | `/goal` | `{goal,owner}` → 起任务 |
-| POST | `/stop` | 取消任务 + 停 body |
+| POST | `/goal` | `{goal,owner}` → 玩家任务，抢占后台计划 |
+| POST | `/stop` | 取消任务并暂停排班，直到下一条玩家命令 |
 
 Bridge（8777）已指向本服务；QQ 的 `/mc 问 ...` 最终走 `/say`。
 
 ## 关键行为
 
+- **玩家优先**：玩家命令走 `scheduler.playerGoal`，先取消当前后台任务；玩家任务结束后，按动态排班表恢复最高优先级的后台计划。
+- **动态排班**：`scheduler.mjs` 是 ONI 风格优先级表（优先级、间隔、世界条件、失败退避）；“停下”会暂停排班，下一条玩家命令恢复。
 - **单写入者**：body 支持 `BODY_WRITER_TOKEN`；只有带令牌的大脑能 `chat`/移动/采集。
   没有令牌的 SSH 隧道客户端、旧 brain、测试脚本只能读状态，不能驱动身体，避免“两个大脑同时回话”。
 - **聊天有手**：对话模型有 `start_task` / `stop_task` / `get_status` 三个工具；明显动作请求还有确定性兜底。
