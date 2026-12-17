@@ -104,3 +104,10 @@ Example `~/.claude/settings.json` for an OpenAI-compatible gateway that also spe
 ## License
 
 This project is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE) for full details.
+## Running two companions without shared state
+
+See [the two-role example](profiles/companions.example.json). DaFeiYu owns farm, animal and building work. XiaoFeiYu owns gathering and restocking. They share one supply handoff, not a task list or a writable state directory. `validateCompanionRoles` checks the declarative contract; it does not start a bot or enforce physical boundaries in a world.
+
+Before deployment, bind the body and brain endpoints to loopback, assign a distinct Minecraft identity and private state directory per role, and give each process only the permissions it needs. Configure world coordinates and chest ownership on your server rather than copying someone else's bot state. Use host-side credentials and keep them out of the manifest and dashboard.
+
+For acceptance, first leave the second bot idle, then test one bounded job per role. Compare per-service cgroup memory and CPU to the single-bot baseline, and check Paper TPS/MSPT and paging while both are active. Model quota is not a substitute for that measurement. Run `node --test test/companion_roles.test.js` to validate the example and rejection cases.

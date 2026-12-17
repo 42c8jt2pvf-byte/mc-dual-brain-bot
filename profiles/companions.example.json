@@ -1,0 +1,45 @@
+{
+  "roles": [
+    {
+      "name": "DaFeiYu",
+      "label": "大肥鱼",
+      "bodyPort": 38765,
+      "brainPort": 38766,
+      "stateDir": "state/dafeiyu",
+      "workAreas": [
+        "farm",
+        "pasture",
+        "building"
+      ],
+      "responsibilities": [
+        "farm",
+        "tend animals",
+        "build"
+      ],
+      "handoff": {
+        "area": "supply-depot",
+        "mode": "receive"
+      }
+    },
+    {
+      "name": "XiaoFeiYu",
+      "label": "小肥鱼",
+      "bodyPort": 38767,
+      "brainPort": 38768,
+      "stateDir": "state/xiaofeiyu",
+      "workAreas": [
+        "forest",
+        "mine"
+      ],
+      "responsibilities": [
+        "collect logs",
+        "mine stone and iron",
+        "restock supplies"
+      ],
+      "handoff": {
+        "area": "supply-depot",
+        "mode": "deliver"
+      }
+    }
+  ]
+}
