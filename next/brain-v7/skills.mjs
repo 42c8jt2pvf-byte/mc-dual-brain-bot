@@ -278,8 +278,11 @@ export const SKILLS = {
         tool: 'go_to_surface',
         description: '向上走到露天水面/地表，用于溺水或困在地下。',
         schema: { type: 'object', properties: {}, additionalProperties: false },
-        verify(before, after) {
-            return { ok: !after?.env?.inWater || Number(after?.env?.oxygen || 20) >= Number(before?.env?.oxygen || 0), reason: `水中=${after?.env?.inWater} 氧气 ${before?.env?.oxygen}->${after?.env?.oxygen}` };
+        verify(before, after, args, result) {
+            const text = String(result?.text || '');
+            const reached = /已上行至|已在地表/.test(text);
+            const ok = reached;
+            return { ok, reason: `${text.slice(0, 100) || '无返回'}；水中=${after?.env?.inWater} 氧气 ${before?.env?.oxygen}->${after?.env?.oxygen}` };
         },
     },
     sleep: {
@@ -449,15 +452,24 @@ export const SKILLS = {
             if (/失败|异常|destination full|没有|未找到|禁止|无法|取不出/i.test(first)) return { text: first };
             const outItem = SMELT_RESULT[args.item_name] || '';
             if (!outItem) return { text: first };
-            for (let i = 0; i < 12; i++) {
+            const want = Math.max(1, Number(args.count) || 1);
+            const inputCount = inventoryCount(before, args.item_name);
+            const target = Math.min(want, inputCount || want);
+            let produced = 0;
+            for (let i = 0; i < 16; i++) {
                 await new Promise(r => setTimeout(r, 3000));
                 if (signal?.aborted) throw new Error('aborted');
                 try { await ctx.bus.run('clear_furnace', {}, { priority: 50, timeoutMs: 30000, signal }); } catch {}
                 const now = await ctx.body.getState({ fresh: true });
-                const delta = inventoryCount(now, outItem) - inventoryCount(before, outItem);
-                if (delta > 0) return { text: `${first} 已取出 ${outItem}（背包 ${inventoryCount(now, outItem)} 个）` };
+                produced = inventoryCount(now, outItem) - inventoryCount(before, outItem);
+                if (produced >= target) {
+                    return { text: `${first} 已取出 ${outItem}（本次 +${produced}/${target}，背包 ${inventoryCount(now, outItem)} 个）` };
+                }
             }
-            return { text: `${first} 36 秒内未看到 ${outItem} 产出，可能燃料/槽位/熔炉位置有问题` };
+            if (produced > 0) {
+                return { text: `${first} 已取出 ${outItem}（本次 +${produced}/${target}，熔炉可能仍在烧或输入被退回）` };
+            }
+            return { text: `${first} 48 秒内未看到 ${outItem} 产出，可能燃料/槽位/熔炉位置有问题` };
         },
         verify(before, after, args) {
             const outItem = SMELT_RESULT[args.item_name] || '';
@@ -468,8 +480,16 @@ export const SKILLS = {
     },
     clear_furnace: {
         tool: 'clear_furnace',
-        description: '走到最近熔炉并取走烧好的成品；smelt 返回 destination full 时先调用。',
-        schema: { type: 'object', properties: {}, additionalProperties: false },
+        description: '走到熔炉取走烧好的成品；可传 x/y/z 指定炉子。smelt 返回 destination full 时先调用。',
+        schema: {
+            type: 'object',
+            properties: {
+                x: { type: 'integer' },
+                y: { type: 'integer' },
+                z: { type: 'integer' },
+            },
+            additionalProperties: false,
+        },
         verify(before, after, args, result) {
             const text = String(result?.text || '');
             return { ok: notFailed(text), reason: text.slice(0, 160) || '熔炉没有返回内容' };

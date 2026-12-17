@@ -11,6 +11,7 @@ export class BodyClient {
         this.lastState = null;
         this.lastStateAt = 0;
         this.inflight = null; // { controller, name }
+        this.writerToken = String(process.env.BODY_WRITER_TOKEN || '');
     }
 
     async rpc(method, params = {}, { timeoutMs = this.timeoutMs, signal } = {}) {
@@ -24,7 +25,10 @@ export class BodyClient {
         try {
             const res = await fetch(`${this.url}/mcp`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(this.writerToken ? { 'x-writer-token': this.writerToken } : {}),
+                },
                 body: JSON.stringify({ jsonrpc: '2.0', id: this.nextId++, method, params }),
                 signal: controller.signal,
             });

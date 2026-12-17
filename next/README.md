@@ -61,6 +61,8 @@ Bridge（8777）已指向本服务；QQ 的 `/mc 问 ...` 最终走 `/say`。
 
 ## 关键行为
 
+- **单写入者**：body 支持 `BODY_WRITER_TOKEN`；只有带令牌的大脑能 `chat`/移动/采集。
+  没有令牌的 SSH 隧道客户端、旧 brain、测试脚本只能读状态，不能驱动身体，避免“两个大脑同时回话”。
 - **聊天有手**：对话模型有 `start_task` / `stop_task` / `get_status` 三个工具；明显动作请求还有确定性兜底。
 - **每步校验**：skill 的 `verify(before, after, args, result)` 看背包/位置/血量/方块/结果，模型不能自称完成。
 - **单写者**：`BodyBus` 串行化 body 调用；safety 优先级 100，任务 50，聊天 40。
@@ -69,6 +71,19 @@ Bridge（8777）已指向本服务；QQ 的 `/mc 问 ...` 最终走 `/say`。
 - **routine 快路径**：吃/睡/看地形/过来/收小麦 一次计划 + 自动完成，不再每步问 LLM。
 - **空计划修复**：planner 空计划 → 自动 repair；连续空才 fail。
 - **重复只读防护**：连续相同 `goto`/`scan`/`terrain`/`chest list` 判失败，逼它做实质动作。
+- **熔炉可指定**：`clear_furnace` 支持 x/y/z，并返回成品/输入/燃料；不会再出现“最近的是空炉，真正有货的炉子没看到”。
+- **烧炼等满额**：`smelt` 会等本次请求的数量全部产出或超时，不再拿到第一块就跑去挖新矿。
+
+## 单写入者令牌
+
+```bash
+# /etc/mc-body-writer.env (root:mc 0640)
+BODY_WRITER_TOKEN=$(openssl rand -hex 24)
+```
+
+把 `deploy/40-writer-token.conf` 同时装到 `mc-body-mcp.service.d/` 与
+`mc-brain-v7.service.d/`，`daemon-reload` 后重启两个服务。程序会自动读取同一个环境变量；
+匿名客户端仍可 `get_state`，但 `chat`/动作会得到 403。详见 [body-mcp/README.md](../body-mcp/README.md)。
 
 ## 部署到百度云（实际使用）
 

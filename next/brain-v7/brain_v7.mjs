@@ -13,7 +13,7 @@ import OpenAI from 'openai';
 import { BodyClient, BodyBus } from './body_client.mjs';
 import {
     SKILLS, plannerCatalog, planToolSchema, validateSchema,
-    nearestHostile, freeSlots, distance, pos, inventoryCount,
+    nearestHostile, hostiles, freeSlots, distance, pos, inventoryCount,
 } from './skills.mjs';
 import { TaskRunner } from './task_runner.mjs';
 import { McMemoryStore } from './mc_memory_store.mjs';
@@ -141,9 +141,10 @@ class Planner {
             '4) 存/取物用 store（一次存多种，如 {"wheat_seeds":64,"wheat":64}）或 chest deposit；它们会自动走箱子并在 destination full 时换下一个箱子。已有目标 3 格内时绝不能再 goto；也不要先 chest list 查看，直接 deposit。',
             '5) 需要空地/农田/建筑前先 terrain 看俯视图；需要材料先 collect/craft；不要刷物品。',
             '6) 一次给 2~4 步连贯动作（除非只剩收尾）；同一技能+同一参数不要连续重复，重复会被运行时判失败。',
-            '7) 烧炼的 item_name 必须是原料（raw_iron/beef），不是成品（iron_ingot）；先确认背包有原料。smelt 返回 destination full 表示熔炉槽满：先 clear_furnace 或换熔炉，不要重复 smelt。',
+            '7) 烧炼的 item_name 必须是原料（raw_iron/beef），不是成品（iron_ingot）；先确认背包有原料。smelt 返回 destination full 表示熔炉槽满：先 clear_furnace 或换熔炉，不要重复 smelt。刚 smelt 完还有成品没取时，先 clear_furnace 等待，不要跑去挖新矿。',
             '8) 严禁作弊、斜杠命令、RCON、/fill、/setblock、/give；只能靠背包和真实方块。',
             '9) 目标完成时 done=true；未完成就给出下一小段可验证步骤。失败会带着真实原因让你重规划。',
+            '10) 熔炉/箱子坐标必须来自 scan_area、get_state 或上一步真实结果，不许猜。clear_furnace 传了坐标就只查那一台，坐标不对会直接报错。',
             plannerCatalog(),
         ].join('\n');
         const user = [
@@ -413,8 +414,15 @@ class SafetyMonitor {
         this.dead = false;
         trace('safety.spawn', {});
         log('[safety] respawned; will resume task in 5s');
-        setTimeout(() => {
-            if (!this.dead && runner.task?.status === 'paused' && runner.pauseReason === 'death') runner.resume('respawn');
+        setTimeout(async () => {
+            if (this.dead || runner.task?.status !== 'paused' || runner.pauseReason !== 'death') return;
+            let st = null;
+            try { st = await body.getState({ fresh: true }); } catch {}
+            if (st?.env?.inWater) {
+                log('[safety] respawned in water; keeping task paused until safety clears');
+                return;
+            }
+            runner.resume('respawn');
         }, 5000);
     }
 
@@ -444,12 +452,14 @@ class SafetyMonitor {
         const underAttack = Boolean(attacker) && hostile && hostile.dist <= 12;
         const canSurface = inWater && oxygen < 14 && now - this.last.surface > 10000;
         const canFlee = (underAttack || (hostile && hostile.dist <= 8)) && (hp <= 16 || food <= 6) && now - this.last.flee > 10000;
-        const canDefend = hostile && hostile.dist <= 4 && hostile.name !== 'creeper' && hp >= 8 && now - this.last.defend > 15000;
+        const hostilesNear = hostiles(state).filter(e => Number(e.dist) <= 6);
+        const canDefend = hostile && hostile.dist <= 4 && hostile.name !== 'creeper'
+            && hp >= 6 && hostilesNear.length <= 2 && now - this.last.defend > 15000;
         const canEat = food < 20 && now > this.eatBlockedUntil && (food <= 6 || hp <= 10) && now - this.last.eat > 8000;
 
         let hazard = '';
         if (canSurface) hazard = 'surface';
-        else if (canDefend && hp >= 10) hazard = 'defend';
+        else if (canDefend) hazard = 'defend';
         else if (canFlee && hp <= 12) hazard = 'flee';
         else if (canEat) hazard = 'eat';
         else if (canFlee) hazard = 'flee';
@@ -459,7 +469,7 @@ class SafetyMonitor {
             await this.act(hazard, state);
             return;
         }
-        if (runner.paused && String(runner.pauseReason || '').startsWith('safety')) {
+        if (runner.paused && /^(safety|death)/.test(String(runner.pauseReason || ''))) {
             runner.resume('safety cleared');
         }
         this.lastHazard = '';
@@ -484,11 +494,16 @@ class SafetyMonitor {
                 const res = await bus.run('go_to_surface', {}, { priority: 100, timeoutMs: 30000 });
                 log(`[safety] surface: ${String(res.text || '').slice(0, 100)}`);
                 trace('safety.act', { kind, result: String(res.text || '').slice(0, 200) });
-                // If we surfaced but are still in water, swim sideways toward land
-                // instead of bobbing in the same water column forever.
+                // If we surfaced but are still in water, go to the nearest dry land.
+                // move_away(16) can swim further out to sea, so prefer the body's land search.
                 const st = await body.getState({ fresh: true }).catch(() => null);
-                if (st?.env?.inWater && Number(st.env.oxygen || 20) < 14) {
-                    const mv = await bus.run('move_away', { distance: 16 }, { priority: 100, timeoutMs: 30000 });
+                if (st?.env?.inWater) {
+                    const useLand = body.hasTool('go_to_land');
+                    const mv = await bus.run(
+                        useLand ? 'go_to_land' : 'move_away',
+                        useLand ? { radius: 64 } : { distance: 16 },
+                        { priority: 100, timeoutMs: 45000 },
+                    );
                     log(`[safety] surface->land: ${String(mv.text || '').slice(0, 100)}`);
                     trace('safety.act', { kind: 'surface_land', result: String(mv.text || '').slice(0, 200) });
                 }
