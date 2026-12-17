@@ -172,6 +172,7 @@ test('brain v7 end-to-end over a fake body and fake model', async (t) => {
             BRAIN_LOG: path.join(tmp, 'trace.jsonl'),
             MC_MEMORY_DIR: path.join(tmp, 'memory'),
             AUTO_RESUME: '0',
+            BRAIN_SCHEDULE: '0',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
     });

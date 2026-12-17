@@ -13,7 +13,7 @@ import { skillByName, validateSchema, distance, pos } from './skills.mjs';
 class PausedError extends Error {}
 
 export class TaskRunner {
-    constructor({ body, bus, planner, memory, trace, stateDir, log = console.log, onNotify = () => {}, onPluginResult = () => {} }) {
+    constructor({ body, bus, planner, memory, trace, stateDir, log = console.log, onNotify = () => {}, onPluginResult = () => {}, onTaskEnd = () => {} }) {
         this.body = body;
         this.bus = bus;
         this.planner = planner;
@@ -23,6 +23,7 @@ export class TaskRunner {
         this.log = log;
         this.onNotify = onNotify;
         this.onPluginResult = onPluginResult;
+        this.onTaskEnd = onTaskEnd;
         this.task = null;
         this.generation = 0;
         this.loopGen = -1;
@@ -55,6 +56,7 @@ export class TaskRunner {
         return {
             id: this.task.id,
             goal: this.task.goal,
+            owner: this.task.owner || '',
             status: this.task.status,
             cursor: this.task.cursor,
             planLength: this.task.plan.length,
@@ -397,6 +399,7 @@ export class TaskRunner {
         this.memory?.clearActiveGoal?.(reason);
         this.trace('task.cancel', { id: task.id, reason });
         this.log(`[task] cancelled: ${reason}`);
+        this.onTaskEnd?.({ status: 'cancelled', task, reason });
         await this.bus.stop(reason);
         try { fs.rmSync(this._file(), { force: true }); } catch {}
     }
@@ -413,6 +416,7 @@ export class TaskRunner {
         this.trace('task.done', { id: task.id, summary });
         this.log(`[task] done: ${summary}`);
         this.onNotify?.(summary).catch?.(() => {});
+        this.onTaskEnd?.({ status: 'done', task, summary });
         try { fs.rmSync(this._file(), { force: true }); } catch {}
     }
 
@@ -428,6 +432,7 @@ export class TaskRunner {
         this.trace('task.fail', { id: task.id, reason });
         this.log(`[task] failed: ${reason}`);
         this.onNotify?.(`任务失败：${reason}`).catch?.(() => {});
+        this.onTaskEnd?.({ status: 'failed', task, reason });
         try { fs.rmSync(this._file(), { force: true }); } catch {}
     }
 }

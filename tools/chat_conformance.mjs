@@ -216,6 +216,7 @@ async function main() {
             BRAIN_LOG: traceFile,
             MC_MEMORY_DIR: path.join(tmp, 'memory'),
             AUTO_RESUME: '0',
+            BRAIN_SCHEDULE: '0',
             BODY_WRITER_TOKEN: '',
         },
         stdio: ['ignore', 'pipe', 'pipe'],

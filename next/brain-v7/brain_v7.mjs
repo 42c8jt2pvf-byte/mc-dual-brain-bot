@@ -19,6 +19,7 @@ import { TaskRunner } from './task_runner.mjs';
 import { McMemoryStore } from './mc_memory_store.mjs';
 import { classifyChat, stripUrgency, statusLine, whyLine, correctiveRule } from './chat_control.mjs';
 import { parsePluginList, rankPlugins, pluginPrompt, PluginStats } from './plugin_router.mjs';
+import { PriorityScheduler } from './scheduler.mjs';
 
 const CFG = {
     bodyUrl: process.env.BODY_MCP_URL || 'http://127.0.0.1:38765',
@@ -31,6 +32,7 @@ const CFG = {
     memoryDir: process.env.MC_MEMORY_DIR || '/opt/mc/memory',
     username: process.env.MC_USERNAME || 'DaFeiYu',
     autoResume: process.env.AUTO_RESUME !== '0',
+    scheduleEnabled: process.env.BRAIN_SCHEDULE !== '0',
 };
 
 const IGNORED_SENDERS = new Set(['ViaVersion', 'CoreProtect', 'Essentials', 'LuckPerms', 'MiniMOTD', 'SkinsRestorer', 'Server', 'Console', CFG.username]);
@@ -702,11 +704,13 @@ let chatBusy = false;
 const chatQueue = [];
 let lastChatReply = '';
 
+let scheduler;
 const runner = new TaskRunner({
     body, bus, planner, memory, trace,
     stateDir: CFG.stateDir,
     log,
     onPluginResult: (name, ok, reason) => pluginStats.record(name, ok, reason),
+    onTaskEnd: (info) => scheduler?.onTaskEnd(info),
     onNotify: async (text) => {
         const state = await body.getState().catch(() => null);
         if (state?.onlineHumans?.length) {
@@ -724,13 +728,15 @@ const runner = new TaskRunner({
 
 const dialogue = new Dialogue({
     onGoal: async (goal, owner) => {
-        await runner.start(goal, owner);
+        await scheduler.playerGoal(goal, owner);
     },
     onStop: async (reason) => {
-        await runner.cancel(reason);
+        await scheduler.playerStop(reason);
     },
-    onStatus: () => ({ task: runner.status, lastStep: runner.lastStep, memory: memory.getStats() }),
+    onStatus: () => ({ task: runner.status, lastStep: runner.lastStep, memory: memory.getStats(), schedule: scheduler.status() }),
 });
+
+scheduler = new PriorityScheduler({ runner, body, trace, log, stateDir: CFG.stateDir });
 
 async function chatState() {
     // Safety refreshes state every 1.2s; reuse it for status/urgent questions so
@@ -816,6 +822,7 @@ const server = http.createServer(async (req, res) => {
                 chatBusy,
                 task: runner.status,
                 safety: { dead: safety.dead, lastHazard: safety.lastHazard },
+                schedule: scheduler.status(),
                 model: CFG.model,
                 lastChatReply,
                 memory: memory.getStats(),
@@ -831,11 +838,15 @@ const server = http.createServer(async (req, res) => {
                 model: CFG.model,
                 task: runner.status,
                 safety: { dead: safety.dead, lastHazard: safety.lastHazard },
+                schedule: scheduler.status(),
                 planner: planner.lastPlan,
                 state: state || {},
                 memory: memory.getStats(),
                 recentDialogues: memory.getRecentDialogues(8),
             });
+        }
+        if (req.method === 'GET' && url.pathname === '/schedule') {
+            return send(200, { ok: true, ...scheduler.status() });
         }
         if (req.method === 'GET' && url.pathname === '/trace') {
             const n = Math.max(1, Math.min(200, Number(url.searchParams.get('n') || 50)));
@@ -855,11 +866,11 @@ const server = http.createServer(async (req, res) => {
             const bodyJson = JSON.parse((await readBody(req)) || '{}');
             const goal = String(bodyJson.goal || '').trim();
             if (!goal) return send(400, { ok: false, error: 'goal required' });
-            const task = await runner.start(goal, bodyJson.owner || 'player');
+            const task = await scheduler.playerGoal(goal, bodyJson.owner || 'player');
             return send(200, { ok: true, task: task && { id: task.id, goal: task.goal } });
         }
         if (req.method === 'POST' && url.pathname === '/stop') {
-            await runner.cancel('player stop');
+            await scheduler.playerStop('player stop');
             return send(200, { ok: true });
         }
         return send(404, { ok: false, error: 'not found' });
@@ -922,6 +933,7 @@ async function boot() {
     }
 
     safety.start();
+    if (CFG.scheduleEnabled) scheduler.start();
     server.listen(CFG.port, '127.0.0.1', () => log(`[brain-v7] HTTP on 127.0.0.1:${CFG.port}`));
     subscribeEvents().catch(err => log(`[brain-v7] events error: ${err?.message || err}`));
 }
@@ -930,6 +942,7 @@ process.on('SIGTERM', () => {
     log('[brain-v7] SIGTERM');
     try { runner.save(); } catch {}
     safety.stop();
+    scheduler.stop();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 1500).unref();
 });
