@@ -759,13 +759,25 @@ async function campaignTick() {
     // Observe even while a chore is running so first-night/tech milestones can
     // close from real state without waiting for the task to end.
     campaign.observe(state);
-    if (runner.busy || scheduler.playerActive || scheduler.pausedByPlayer || scheduler.starting) return;
+    if (scheduler.playerActive || scheduler.pausedByPlayer || scheduler.starting) return;
     // Peek first so a higher-priority chore can still run. Campaign urgency is
     // on the same scale as scheduler job priority (higher wins).
     const peek = campaign.nextGoal(state, { commit: false });
     if (!peek) return;
-    const job = scheduler.pick(state);
-    if (job && Number(job.priority || 0) > Number(peek.urgency || 0)) return;
+    if (runner.busy) {
+        // A background chore may have started just before this tick. If the
+        // campaign has a more urgent short goal, replace it instead of waiting
+        // for a chore that can run for many minutes. Player tasks and safety
+        // pauses are never touched.
+        const owner = String(runner.task?.owner || '');
+        if (!owner.startsWith('schedule:')) return;
+        const job = scheduler.job(owner.slice('schedule:'.length));
+        if (!job || Number(job.priority || 0) >= Number(peek.urgency || 0)) return;
+        log(`[campaign] preempt ${job.id} (p${job.priority}) with ${peek.id} (u${peek.urgency})`);
+    } else {
+        const job = scheduler.pick(state);
+        if (job && Number(job.priority || 0) > Number(peek.urgency || 0)) return;
+    }
     const goal = campaign.nextGoal(state);
     if (!goal) return;
     trace('campaign.goal', { id: goal.id, goal: goal.goal.slice(0, 160) });
