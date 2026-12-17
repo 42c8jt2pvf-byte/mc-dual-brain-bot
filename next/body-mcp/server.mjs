@@ -133,6 +133,9 @@ let cerebellumActive = false;
 let cerebellumAbort = false;
 let cerebellumTask = '';
 let cerebellumLastTask = '';
+// Mineflayer's bot.consume() cancels the previous consume if called again.
+// Brain safety + task can both ask to eat; serialize instead of cancelling.
+let eating = false;
 let lastGreetedPlayerAt = 0;
 let lastCuteIdleAt = 0;
 
@@ -1574,18 +1577,24 @@ async function executeTool(name, args = {}) {
         }
 
         case 'eat_food': {
-            const foods = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_cod', 'cooked_salmon', 'apple', 'carrot', 'melon_slice', 'sweet_berries', 'beef', 'mutton', 'porkchop'];
-            let foodIt = args.food_name ? bot.inventory.items().find(i => i.name === args.food_name) : null;
-            if (!foodIt) {
-                for (const fn of foods) {
-                    foodIt = bot.inventory.items().find(i => i.name === fn);
-                    if (foodIt) break;
+            if (eating) return '正在进食，请不要重复调用 eat_food。';
+            eating = true;
+            try {
+                const foods = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_cod', 'cooked_salmon', 'apple', 'carrot', 'melon_slice', 'sweet_berries', 'beef', 'mutton', 'porkchop'];
+                let foodIt = args.food_name ? bot.inventory.items().find(i => i.name === args.food_name) : null;
+                if (!foodIt) {
+                    for (const fn of foods) {
+                        foodIt = bot.inventory.items().find(i => i.name === fn);
+                        if (foodIt) break;
+                    }
                 }
+                if (!foodIt) return '背包里没有可食用的食物。';
+                await bot.equip(foodIt, 'hand');
+                await bot.consume();
+                return `已吃下 ${foodIt.name}（当前饱食度 ${Math.round(bot.food)}/20，血量 ${Math.round(bot.health)}/20）。`;
+            } finally {
+                eating = false;
             }
-            if (!foodIt) return '背包里没有可食用的食物。';
-            await bot.equip(foodIt, 'hand');
-            await bot.consume();
-            return `已吃下 ${foodIt.name}（当前饱食度 ${Math.round(bot.food)}/20，血量 ${Math.round(bot.health)}/20）。`;
         }
 
         case 'toss_item': {
