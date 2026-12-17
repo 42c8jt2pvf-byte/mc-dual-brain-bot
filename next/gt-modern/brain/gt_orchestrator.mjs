@@ -16,6 +16,10 @@ export const MISSION_PRIORITY = Object.freeze({
     AUTONOMOUS: 30,
 });
 
+// Keep one mission from exploding into an unbounded step list. A goal that
+// needs more than this must be split by the caller.
+const MAX_MISSION_STEPS = 512;
+
 const WORLD_ACTIONS = new Set([
     'mine', 'place', 'use_block', 'use_item', 'attack', 'equip', 'drop', 'pickup',
     'sleep', 'craft', 'container_click', 'container_close', 'baritone', 'goto',
@@ -179,6 +183,20 @@ export class GTOrchestrator {
             }
             missionSteps = this.stepsFromPlan(plan, machinePositions);
         }
+        if (Array.isArray(missionSteps)) {
+            const oversized = missionSteps.find((step) => step?.oversized === true);
+            if (oversized) {
+                return { ok: false, code: 'plan_failed', reason: oversized.expect, plan };
+            }
+            if (missionSteps.length > MAX_MISSION_STEPS) {
+                return {
+                    ok: false,
+                    code: 'plan_failed',
+                    reason: `任务步骤 ${missionSteps.length} 超过 M1 单任务上限 ${MAX_MISSION_STEPS}，请拆小目标`,
+                    plan,
+                };
+            }
+        }
         const mission = this.queue.enqueue({
             goal, priority, steps: missionSteps, parentId,
             meta: { ...meta, plan: plan ? { reason: plan.reason, cost: plan.cost } : null, machinePositions },
@@ -209,7 +227,31 @@ export class GTOrchestrator {
                 // one batch, but split a machine batch into count=1 steps so the
                 // mission really performs every craft the planner priced.
                 if (needsMachine && position && count > 1) {
+                    if (count > MAX_MISSION_STEPS) {
+                        return [{
+                            action: 'unresolved_step',
+                            args: { planStep: s },
+                            expect: `机器批量 ${count} 超过 M1 单任务上限 ${MAX_MISSION_STEPS}`,
+                            oversized: true,
+                        }];
+                    }
                     return Array.from({ length: count }, (_, i) => make(1, i + 1, count));
+                }
+                // A single body craft action is capped at 64 by the contract;
+                // split larger vanilla batches instead of planning a step that
+                // is guaranteed to fail precheck.
+                if (!needsMachine && count > 64) {
+                    const chunks = [];
+                    const total = Math.ceil(count / 64);
+                    let left = count;
+                    let index = 1;
+                    while (left > 0) {
+                        const n = Math.min(64, left);
+                        chunks.push(make(n, index, total));
+                        left -= n;
+                        index += 1;
+                    }
+                    return chunks;
                 }
                 return [make(count, 1)];
             }
@@ -311,7 +353,13 @@ export class GTOrchestrator {
         if (step.args?.position) checks.push(...await this.machineChecks(step, result, after));
         const summary = summarizeChecks(checks);
         const ok = Boolean(result?.ok) && verify.ok !== false && summary.ok;
-        const reason = result?.reason || verify.reason || summary.reason;
+        // On failure, never echo the skill's success sentence ("已按 ... 合成")
+        // as the mission reason. Prefer the failed check details.
+        const reason = ok
+            ? (result?.reason || verify.reason || summary.reason)
+            : (!summary.ok
+                ? summary.reason
+                : (verify.ok === false ? (verify.reason || result?.reason) : (result?.reason || verify.reason || summary.reason)));
         const acceptance = { kind: SKILL_ACCEPT_KIND[step.skill] || step.skill, checks };
         const acceptanceErrors = validateAcceptance(acceptance);
         if (ok && acceptanceErrors.length) {

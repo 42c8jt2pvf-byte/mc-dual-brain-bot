@@ -1692,20 +1692,35 @@ function craftVerify(before, after, args, result) {
         if (insertProofs.length === 0) {
             checks.push(mkCheck('machine_insert_proof', false, 'pack', '没有插入后的机器快照，不能确认材料真的进了机器'));
         }
+        const deterministicOutputs = (recipe.outputs || []).filter((out) => (out.chance ?? 1) >= 1);
         let progressBeforeWait = false;
+        let outputBeforeWait = false;
         for (const proof of insertProofs) {
             const atInsert = proof.before?.source === 'pack' ? proof.before.machine : null;
             const afterInsert = proof.after?.source === 'pack' ? proof.after.machine : null;
             const delta = machineItemCount(afterInsert, 'inputs', proof.item) - machineItemCount(atInsert, 'inputs', proof.item);
+            // GT may pull the input out of the slot between the last click and
+            // this snapshot. Accept either "input is still there" or "the
+            // declared output already appeared" as proof that the click landed.
+            const outputAfterInsert = deterministicOutputs.some((out) => {
+                const before = machineItemCount(atInsert, 'outputs', out.item);
+                const after = machineItemCount(afterInsert, 'outputs', out.item);
+                return after >= before + (Number(out.count) || 0);
+            });
             checks.push(mkCheck(
                 `machine_inserted:${proof.item}`,
-                delta === proof.need,
+                delta === proof.need || outputAfterInsert,
                 'pack',
-                `插入后机器输入 ${proof.item} 变化 ${delta}（期望 +${proof.need}）`,
+                delta === proof.need
+                    ? `插入后机器输入 ${proof.item} 变化 ${delta}（期望 +${proof.need}）`
+                    : (outputAfterInsert
+                        ? `插入后输入已被机器消耗，声明产物已出现在输出槽`
+                        : `插入后机器输入 ${proof.item} 变化 ${delta}（期望 +${proof.need}）且没有产物`),
             ));
             const max = Number(afterInsert?.maxProgress) || 0;
             const progress = Number(afterInsert?.progress);
-            if (max > 0 && Number.isFinite(progress) && progress < max) progressBeforeWait = true;
+            if (outputAfterInsert) outputBeforeWait = true;
+            if (outputAfterInsert || (max > 0 && Number.isFinite(progress) && progress < max)) progressBeforeWait = true;
         }
         checks.push(mkCheck(
             'machine_progress_transition',
@@ -1713,7 +1728,9 @@ function craftVerify(before, after, args, result) {
             'pack',
             result?.waitSawBelowMax === true
                 ? '等待期间观测到 progress 从 < max 到完成'
-                : (progressBeforeWait ? '插入后快照的 progress 尚未到 max' : '没有观测到加工中的进度，不能确认机器真的运行了'),
+                : (outputBeforeWait
+                    ? '插入后已看到声明产物，机器确实开始/完成加工'
+                    : (progressBeforeWait ? '插入后快照的 progress 尚未到 max' : '没有观测到加工中的进度，不能确认机器真的运行了')),
         ));
         if (waitMachine && !machineShapeError(waitMachine)) {
             checks.push(mkCheck(
@@ -1761,6 +1778,18 @@ function craftVerify(before, after, args, result) {
             'pack',
             afterMachine ? (machineShapeError(afterMachine) || `取出后 Pack 机器 ${afterMachine.id} 可读`) : '取出后没有机器回读',
         ));
+        // The body's inventory is not the authority for the machine contents,
+        // but the net material consumption still has to be visible there; this
+        // stops an output produced by someone else's run from passing as ours.
+        for (const need of recipeMaterialNeeds(recipe, count)) {
+            const delta = inventoryCount(after, need.item) - inventoryCount(before, need.item);
+            checks.push(mkCheck(
+                `machine_input_inventory:${need.item}`,
+                delta <= -need.need,
+                'body',
+                `body 背包 ${need.item} 变化 ${delta}（期望 ≤ -${need.need}）`,
+            ));
+        }
     }
 
     const jobs = Array.isArray(result?.jobIds) ? result.jobIds : [];

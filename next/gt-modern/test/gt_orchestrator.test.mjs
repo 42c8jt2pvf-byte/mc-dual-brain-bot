@@ -216,6 +216,7 @@ test('vanilla gt_craft cannot pass on the body inventory claim alone', async () 
     const out = await q.runOnce();
     assert.equal(out.ok, false, 'body-only inventory evidence must not pass');
     assert.ok(out.checks.some((c) => c.name.startsWith('craft_pack_out_') && c.ok === false), JSON.stringify(out.checks));
+    assert.ok(!out.reason.includes('已提交合成'), `failure must not echo the skill success sentence: ${out.reason}`);
 });
 
 test('planner machine batches are split into count=1 mission steps', () => {
@@ -231,6 +232,29 @@ test('planner machine batches are split into count=1 mission steps', () => {
     }
 });
 
+test('vanilla batches above 64 are chunked for the body craft limit', () => {
+    const q = new GTOrchestrator({ body: mkBody(), pack: mkPack() });
+    const steps = q.stepsFromPlan({
+        steps: [{ kind: 'craft', recipeId: 'minecraft:stick', machine: 'minecraft:crafting_table', count: 100, inputs: [], outputs: [] }],
+    });
+    assert.deepEqual(steps.map((s) => s.args.count), [64, 36]);
+    assert.match(steps[0].expect, /第 1\/2 次/);
+    assert.match(steps[1].expect, /第 2\/2 次/);
+});
+
+test('an oversized machine batch is rejected instead of allocating a huge step list', () => {
+    const q = new GTOrchestrator({ body: mkBody(), pack: mkPack() });
+    const steps = q.stepsFromPlan({
+        steps: [{ kind: 'craft', recipeId: 'gtceu:macerator/raw_copper', machine: 'gtceu:lv_macerator', count: 1000, inputs: [], outputs: [] }],
+    }, { 'gtceu:lv_macerator': { x: 1, y: 64, z: 2 } });
+    assert.equal(steps.length, 1);
+    assert.equal(steps[0].oversized, true);
+    const out = q.enqueueGoal('超大目标', { steps });
+    assert.equal(out.ok, false);
+    assert.equal(out.code, 'plan_failed');
+    assert.match(out.reason, /上限/);
+});
+
 test('sleep needs a Pack night -> morning transition', async () => {
     const world = { timeOfDay: 18000, weather: 'clear', source: 'server' };
     const body = mkBody({ onAct: (action) => { if (action.kind === 'sleep') world.timeOfDay = 0; } });
@@ -240,6 +264,16 @@ test('sleep needs a Pack night -> morning transition', async () => {
     const out = await q.runOnce();
     assert.equal(out.ok, true, out.reason);
     assert.ok(out.checks.some((c) => c.name === 'pack_sleep_time' && c.ok), JSON.stringify(out.checks));
+});
+
+test('sleep fails when the world clock merely ticks instead of skipping to morning', async () => {
+    const world = { timeOfDay: 18000, weather: 'clear', source: 'server' };
+    const body = mkBody({ onAct: (action) => { if (action.kind === 'sleep') world.timeOfDay = 18005; } });
+    const q = new GTOrchestrator({ body, pack: mkPack({ world }) });
+    q.enqueueGoal('假装睡觉', { steps: [{ action: 'sleep', args: { position: { x: 0, y: 64, z: 0 } } }] });
+    const out = await q.runOnce();
+    assert.equal(out.ok, false);
+    assert.ok(out.checks.some((c) => c.name === 'pack_sleep_time' && c.ok === false), JSON.stringify(out.checks));
 });
 
 test('a body without job() cannot pass a world action', async () => {

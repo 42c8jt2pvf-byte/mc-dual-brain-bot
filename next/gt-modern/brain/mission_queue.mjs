@@ -164,6 +164,9 @@ function normalizeRestoredMission(raw, position) {
     if (mission.status === 'running' && mission.cursor >= mission.steps.length) {
         bad('a running mission must have at least one unfinished step');
     }
+    if (!isTerminal(mission.status) && mission.cursor >= mission.steps.length) {
+        bad('a non-terminal mission must have at least one unfinished step');
+    }
     return mission;
 }
 

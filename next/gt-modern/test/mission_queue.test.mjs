@@ -435,6 +435,18 @@ test('restore rejects a cursor that would re-run a completed step', () => {
     assert.throws(() => new MissionQueue().restore(snap), /before cursor must be done/);
 });
 
+test('restore rejects a paused mission whose cursor is at the end', () => {
+    const q = new MissionQueue();
+    q.enqueue({ goal: 'stuck', steps: [step('a'), step('b')] });
+    q.startNext();
+    completeCurrent(q, 'mission_1', {});
+    q.pause('mission_1', 'hold');
+    const snap = q.snapshot();
+    snap.missions[0].cursor = 2;
+    snap.missions[0].steps[1].status = 'done';
+    assert.throws(() => new MissionQueue().restore(snap), /unfinished step/);
+});
+
 test('restore rejects a nextId that would collide with an existing mission', () => {
     const q = new MissionQueue();
     q.enqueue({ goal: 'id', steps: [step('a')] });
