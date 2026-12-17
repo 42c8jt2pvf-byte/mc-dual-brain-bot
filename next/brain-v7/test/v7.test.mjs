@@ -235,3 +235,25 @@ test('collect walks over drops after mining', async () => {
     assert.match(out.text, /已采集 3/);
     assert.ok(calls.some(c => c.name === 'pickup_nearby_items'), JSON.stringify(calls));
 });
+
+test('long goto walks in waypoint hops instead of one 260-block goal', async () => {
+    let p = { x: 0, y: 64, z: 0 };
+    const tooFar = [];
+    const ctx = {
+        body: { async getState() { return makeState({ position: { ...p } }); } },
+        bus: {
+            async run(name, args) {
+                const dh = Math.hypot(args.x - p.x, args.z - p.z);
+                if (dh > 25) tooFar.push(dh);
+                const dx = args.x - p.x, dz = args.z - p.z;
+                const d = Math.hypot(dx, dz) || 1;
+                const step = Math.min(5, d);
+                p = { x: p.x + (dx / d) * step, y: args.y, z: p.z + (dz / d) * step };
+                return { text: '已到达' };
+            },
+        },
+    };
+    const out = await SKILLS.goto.run(ctx, { x: 100, y: 64, z: 0, range: 2 }, {});
+    assert.deepEqual(tooFar, [], `each leg must stay <=24 blocks, got ${tooFar.join(',')}`);
+    assert.match(out.text, /已到达/);
+});

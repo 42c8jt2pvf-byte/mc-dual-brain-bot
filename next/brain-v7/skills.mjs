@@ -135,17 +135,28 @@ export const SKILLS = {
             const target = { x: Number(args.x), y: Number(args.y), z: Number(args.z) };
             const range = Number(args.range || 2) + 2;
             let last = null, stall = 0, text = '';
-            for (let i = 0; i < 14; i++) {
+            for (let i = 0; i < 40; i++) {
                 if (signal?.aborted) throw new Error('aborted');
-                const res = await ctx.bus.run('go_to_position', args, { priority: 50, timeoutMs: 30000, signal });
-                text = String(res.text || '');
-                const st = await ctx.body.getState({ fresh: true });
-                const now = pos(st);
+                const now = pos(await ctx.body.getState({ fresh: true }));
                 const d = distance(now, target);
-                if (d <= range) return { text: `已到达目标附近（${i + 1} 段，剩余 ${d.toFixed(1)} 格）` };
-                if (last && distance(last, now) < 3) stall++; else stall = 0;
-                last = now;
-                if (stall >= 2) return { text: `多段寻路卡住：${text.slice(0, 120)}` };
+                if (d <= range) return { text: `已到达目标附近（${i} 段，剩余 ${d.toFixed(1)} 格）` };
+                // One 260-block GoalNear times out the pathfinder; walk in <=24 block hops.
+                const ratio = Math.min(1, 24 / Math.max(1, d));
+                const way = {
+                    x: Math.round(now.x + (target.x - now.x) * ratio),
+                    y: d < 40 ? Math.round(target.y) : Math.round(now.y),
+                    z: Math.round(now.z + (target.z - now.z) * ratio),
+                };
+                const res = await ctx.bus.run('go_to_position',
+                    { ...way, range: d < 40 ? Number(args.range || 2) : 3 },
+                    { priority: 50, timeoutMs: 30000, signal });
+                text = String(res.text || '');
+                const after = pos(await ctx.body.getState({ fresh: true }));
+                const left = distance(after, target);
+                if (left <= range) return { text: `已到达目标附近（${i + 1} 段，剩余 ${left.toFixed(1)} 格）` };
+                if (last && distance(last, after) < 2) stall++; else stall = 0;
+                last = after;
+                if (stall >= 3) return { text: `多段寻路卡住：${text.slice(0, 120)}` };
             }
             return { text: `多段寻路后仍未到达：${text.slice(0, 120)}` };
         },
