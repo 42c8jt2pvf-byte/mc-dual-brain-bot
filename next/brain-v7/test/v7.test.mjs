@@ -205,3 +205,33 @@ test('replacing a task cannot pollute the new task cursor', async () => {
     while (Date.now() < deadline && !bDone) await new Promise(r => setTimeout(r, 20));
     assert.equal(bDone, 'B done', 'the replacement task must finish cleanly');
 });
+
+test('pickup with nothing nearby is not a failure', () => {
+    const nothing = SKILLS.pickup.verify({}, {}, { radius: 8 }, { text: '附近 16 格内没有掉落物。' });
+    assert.equal(nothing.ok, true, JSON.stringify(nothing));
+    const broken = SKILLS.pickup.verify({}, {}, { radius: 8 }, { text: '工具执行异常：timeout' });
+    assert.equal(broken.ok, false, JSON.stringify(broken));
+});
+
+test('place is satisfied when the target already holds the block', () => {
+    const state = makeState({ inventory: { white_bed: 0 } });
+    const res = SKILLS.place.verify(state, state, { x: 1, y: 64, z: 1, block_name: 'white_bed' },
+        { text: '目标位置 (1,64,1) 已有方块 white_bed，跳过放置。' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+});
+
+test('collect walks over drops after mining', async () => {
+    const calls = [];
+    const ctx = {
+        bus: {
+            async run(name, args) {
+                calls.push({ name, args });
+                return { text: name === 'collect_blocks' ? '已采集 3 个 iron_ore（剩余背包空位 18）。' : '已前往捡取 1 处附近掉落物。' };
+            },
+        },
+        body: { async getState() { return makeState(); } },
+    };
+    const out = await SKILLS.collect.run(ctx, { block_name: 'iron_ore', count: 3 }, {});
+    assert.match(out.text, /已采集 3/);
+    assert.ok(calls.some(c => c.name === 'pickup_nearby_items'), JSON.stringify(calls));
+});
