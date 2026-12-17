@@ -80,7 +80,9 @@ export const miscSkills = {
             additionalProperties: false,
         },
         verify(before, after, args, result) {
-            return { ok: String(textOf(result)).length > 20, reason: '地形图长度不足，可能 body 未就绪' };
+            const text = textOf(result);
+            const ok = /俯视图/.test(text) && !/长度不足|未就绪|异常|失败|error/i.test(text);
+            return { ok, reason: ok ? '拿到地形图' : (text.slice(0, 120) || '地形图未返回内容') };
         },
     }),
 

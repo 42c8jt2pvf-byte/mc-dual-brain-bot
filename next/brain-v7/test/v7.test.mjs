@@ -257,3 +257,28 @@ test('long goto walks in waypoint hops instead of one 260-block goal', async () 
     assert.deepEqual(tooFar, [], `each leg must stay <=24 blocks, got ${tooFar.join(',')}`);
     assert.match(out.text, /已到达/);
 });
+
+test('long productive task is not cut off at 12 planner calls', async () => {
+    const body = makeBody();
+    const bus = new BodyBus(body);
+    const plans = Array.from({ length: 14 }, (_, i) => ({
+        done: false,
+        steps: [{ skill: 'say', args: { message: `progress-${i}` }, expect: '说一句' }],
+    }));
+    plans.push({ done: true, steps: [], summary: '长任务完成' });
+    const planner = makePlanner(plans);
+    const memory = makeMemory();
+    let doneText = '';
+    const runner = new TaskRunner({
+        body, bus, planner, memory,
+        stateDir: `${process.env.TEMP || '/tmp'}/mc-v7-long-${Date.now()}`,
+        log: () => {},
+        onNotify: async (t) => { doneText = t; },
+    });
+    await runner.start('连续做 14 段小任务', 'test');
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && memory.mem.goal !== null) await new Promise(r => setTimeout(r, 20));
+    assert.equal(memory.mem.goal, null, 'productive long task should complete');
+    assert.equal(doneText, '长任务完成');
+    assert.ok(planner.calls.length >= 15, `planner calls=${planner.calls.length}`);
+});

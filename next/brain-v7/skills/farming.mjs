@@ -12,7 +12,7 @@ import {
 
 const HOE_RE = /_hoe$/;
 const SEED_NAME_DEFAULT = 'wheat_seeds';
-const MISSING_PLUGIN_RE = /未找到热加载插件|插件.*未安装|未找到.*插件/;
+const MISSING_PLUGIN_RE = /未找到热加载插件|插件.*未安装|未找到.*插件|缺少有效的.*farm|farmA|farmB|农田坐标/;
 
 // crop seed -> the crop block it grows into (used in reasons/description).
 const SEED_CROP = {

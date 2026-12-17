@@ -109,6 +109,8 @@ export class TaskRunner {
             history: [],
             repairs: 0,
             plannerCalls: 0,
+            planHadOk: false,
+            noProgressPlans: 0,
             steps: 0,
             autoComplete: false,
         };
@@ -159,6 +161,7 @@ export class TaskRunner {
                 this.stats.steps++;
                 if (result.ok) this.stats.ok++;
                 else this.stats.failed++;
+                if (result.ok) task.planHadOk = true;
                 if (this.paused) continue;
                 if (!result.ok) {
                     const repaired = await this.repair(task, result, gen);
@@ -184,8 +187,19 @@ export class TaskRunner {
     async expand(task, mode, gen) {
         if (this.generation !== gen || this.task !== task) return false;
         if (this.paused) throw new PausedError('paused before planning');
-        if (task.plannerCalls >= 12) {
-            await this.fail(task, '规划次数超过上限，停止任务。');
+        // A long goal can legitimately need many plans. Only count a plan as
+        // "no progress" when the previous plan produced zero successful steps;
+        // failing after 12 productive plans was cutting off real farm/store work.
+        const previousPlan = Array.isArray(task.plan) && task.plan.length > 0;
+        if (previousPlan && !task.planHadOk) task.noProgressPlans = (task.noProgressPlans || 0) + 1;
+        else if (previousPlan) task.noProgressPlans = 0;
+        if (task.noProgressPlans >= 3) {
+            const lastReason = task.history?.slice(-1)[0]?.reason || '没有成功步骤';
+            await this.fail(task, `连续 3 轮计划没有成功步骤（最后一次：${String(lastReason).slice(0, 120)}）`);
+            return false;
+        }
+        if (task.plannerCalls >= 40) {
+            await this.fail(task, `规划次数超过上限（${task.plannerCalls} 次），停止任务。`);
             return false;
         }
         task.plannerCalls++;
@@ -227,6 +241,7 @@ export class TaskRunner {
             index: task.cursor + i,
             status: 'pending',
         }));
+        task.planHadOk = false;
         task.cursor = 0;
         if (mode !== 'repair') task.repairs = 0;
         this.save(task);
@@ -259,7 +274,7 @@ export class TaskRunner {
         // A successful read-only step to the same place must not be repeated; it burns
         // planner calls and makes the bot look like it is only moving/talking.
         const lastStep = task.history?.slice(-1)[0];
-        const readOnlyRepeat = ['goto', 'goto_player', 'terrain', 'scan', 'sleep'].includes(step.skill)
+        const readOnlyRepeat = ['goto', 'goto_player', 'terrain', 'scan', 'sleep', 'till_sow'].includes(step.skill)
             || (step.skill === 'chest' && step.args?.action === 'list');
         if (lastStep?.ok && readOnlyRepeat
             && JSON.stringify(lastStep.args || {}) === JSON.stringify(step.args || {})) {
