@@ -1,0 +1,56 @@
+{
+  "fish": {
+    "name": "fish",
+    "file": "fish.mjs",
+    "description": "自动钓鱼：找水面、抛竿、等待 bot.fish、收竿重抛，支持 {count:1-5, radius:4-32}",
+    "triggers": ["钓鱼", "fish", "钓几条鱼"],
+    "version": 1,
+    "updatedAt": "2026-12-17T14:30:00.000Z",
+    "useCount": 0
+  },
+  "station": {
+    "name": "station",
+    "file": "station.mjs",
+    "description": "工作站 GUI：附魔/铁砧修复与改名/酿造/切石/锻造/砂轮/织布/制图/高炉/烟熏炉/药水，参数 {kind, action, ...}",
+    "triggers": ["附魔", "铁砧", "酿造", "切石", "锻造", "砂轮", "织布", "制图", "高炉", "烟熏"],
+    "version": 1,
+    "updatedAt": "2026-12-17T14:30:00.000Z",
+    "useCount": 0
+  },
+  "shoot": {
+    "name": "shoot",
+    "file": "shoot.mjs",
+    "description": "远程与盾牌：弓/弩蓄力射击、三叉戟投掷、盾牌格挡，参数 {action:'shoot'|'trident'|'shield', target?, weapon?, count?, duration_ms?}",
+    "triggers": ["射箭", "弓箭", "三叉戟", "举盾", "格挡"],
+    "version": 1,
+    "updatedAt": "2026-12-17T14:30:00.000Z",
+    "useCount": 0
+  },
+  "container": {
+    "name": "container",
+    "file": "container.mjs",
+    "description": "通用容器：潜影盒/末影箱/漏斗/投掷器/发射器/箱子/木桶的 list/withdraw/deposit/transfer/sort，参数 {kind, action, item?, count?, x?,y?,z?}",
+    "triggers": ["潜影盒", "末影箱", "漏斗", "投掷器", "发射器", "分类", "整理"],
+    "version": 1,
+    "updatedAt": "2026-12-17T14:30:00.000Z",
+    "useCount": 0
+  },
+  "vehicle": {
+    "name": "vehicle",
+    "file": "vehicle.mjs",
+    "description": "载具与骑乘：船/矿车放置、上船、短途驾驶、下船；马/猪/炽足兽骑乘，参数 {kind, action:'place'|'board'|'travel'|'dismount', x?,y?,z?}",
+    "triggers": ["坐船", "矿车", "上马", "骑猪", "炽足兽", "下马"],
+    "version": 1,
+    "updatedAt": "2026-12-17T14:30:00.000Z",
+    "useCount": 0
+  },
+  "portal": {
+    "name": "portal",
+    "file": "portal.mjs",
+    "description": "维度传送门：走到下界门/末地门里并等待维度变化，参数 {kind:'nether'|'end', x?,y?,z?}",
+    "triggers": ["下界", "地狱门", "末地", "传送门"],
+    "version": 1,
+    "updatedAt": "2026-12-17T14:30:00.000Z",
+    "useCount": 0
+  }
+}

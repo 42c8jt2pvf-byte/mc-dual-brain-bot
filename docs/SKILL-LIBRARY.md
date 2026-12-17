@@ -50,13 +50,24 @@ next/brain-v7/
   skills/storage.mjs         # chest/store/withdraw/organize
   skills/crafting.mjs        # craft/smelt/clear_furnace/fuel_plan
   skills/plugins.mjs         # plugin_list/use_plugin/plugin_for
+  skills/gathering2.mjs      # chop_tree/fish/shear/milk/gather_*
+  skills/husbandry.mjs       # bonemeal/plant_*/tame/ride/feed
+  skills/processing.mjs      # craft_chain/高炉/铁砧/附魔/酿造/切石
+  skills/combat2.mjs         # ranged_attack/shield/kite/raid_defense
+  skills/building2.mjs       # door/gate/ladder/stairs/bridge/pillar
+  skills/redstone2.mjs       # button/redstone/repeater/piston/rail
+  skills/logistics.mjs       # shulker/hopper/boat/minecart/portal/trade
+  skills/survival2.mjs       # fire/lava/drown/regen/shelter/raid_hide
   skill_library.mjs          # Voyager 风格：向量检索 + 成功率先验 + 落盘
 ```
+
+当前 **160 个技能 / 18 个模块**；完整动作覆盖表见
+[VANILLA-SKILL-COVERAGE.md](VANILLA-SKILL-COVERAGE.md)。
 
 ## 4. MC 规则（写死在技能里，不靠 prompt）
 
 - **工具等级**：手 0 / 木 1 / 石 2 / 铁 3 / 钻 4 / 下界合金 5。
-  铁矿、金矿、红石、青金石、钻石、绿宝石至少石镐；黑曜石、远古残骸至少钻石镐。
+  铁/铜/青金石矿需要石镐；金/红石/钻石/绿宝石矿需要铁镐；黑曜石/远古残骸需要钻石镐。
 - **正确工具**：石头/矿石用镐，原木用斧，土/沙/砂砾用锹，耕地/作物用锄，
   树叶/羊毛用剪刀。剑是武器，不是挖矿工具。
 - **自动切换**：`auto_tool` 按目的选「正确工具类 + 最高等级 + 不接近损坏」，
@@ -73,7 +84,9 @@ next/brain-v7/
 
 三层，从固定到动态：
 
-1. **固定技能目录**：`SKILLS` 全量给 planner，模型按当前状态挑。
+1. **固定技能目录**：`SKILLS` 全量给 planner，模型按当前状态挑。160 个技能
+   的目录约 16 KB；继续增长时应切到 `SkillLibrary.search(goal)` 的 top-k 描述，
+   `submit_plan` 的 enum 仍保持全量，运行时照样拒绝未知技能。
 2. **热加载插件目录**：`list_plugins` → `plugin_for(goal)` 按相似度 +
    历史成功率排序，只把前 5 个名字/描述放进 prompt；`use_plugin` 执行前
    再用实时目录校验，插件不存在就明说，不编造。

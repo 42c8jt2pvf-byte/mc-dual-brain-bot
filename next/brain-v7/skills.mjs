@@ -18,6 +18,14 @@ import { farmingSkills } from './skills/farming.mjs';
 import { storageSkills } from './skills/storage.mjs';
 import { craftingSkills } from './skills/crafting.mjs';
 import { pluginSkills } from './skills/plugins.mjs';
+import { gathering2Skills } from './skills/gathering2.mjs';
+import { husbandrySkills } from './skills/husbandry.mjs';
+import { processingSkills } from './skills/processing.mjs';
+import { combat2Skills } from './skills/combat2.mjs';
+import { building2Skills } from './skills/building2.mjs';
+import { redstone2Skills } from './skills/redstone2.mjs';
+import { logisticsSkills } from './skills/logistics.mjs';
+import { survival2Skills } from './skills/survival2.mjs';
 
 export {
     validateSchema, inventoryCount, itemCountTotal, pos, distance,
@@ -35,6 +43,14 @@ export const SKILLS = mergeSkillGroups(
     storageSkills,
     craftingSkills,
     pluginSkills,
+    gathering2Skills,
+    husbandrySkills,
+    processingSkills,
+    combat2Skills,
+    building2Skills,
+    redstone2Skills,
+    logisticsSkills,
+    survival2Skills,
 );
 
 export function skillByName(name) {

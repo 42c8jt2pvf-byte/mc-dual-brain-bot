@@ -31,7 +31,7 @@ npm install            # 只装 openai
 npm test               # = node --test（Node 24 自动发现 test/*.test.mjs）
 ```
 
-当前 119 项离线测试全绿（技能族、假成功拒绝、注册表、任务状态机、e2e）。
+当前 360 项离线测试全绿（160 个技能、假成功拒绝、注册表、任务状态机、e2e）。
 e2e 会起一个 fake body（MCP + SSE）和一个 fake OpenAI，不需要 Minecraft 服务器。
 
 ## 运行
