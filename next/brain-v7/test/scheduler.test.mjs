@@ -75,3 +75,39 @@ test('player stop pauses the schedule until the next player goal', async () => {
     await s.playerGoal('继续农场', 'Steve');
     assert.equal(s.status().pausedByPlayer, false);
 });
+
+test('a background chore that overruns the time budget is cancelled', async () => {
+    const runner = makeRunner();
+    runner.busy = true;
+    runner.task = {
+        owner: 'schedule:torch_base', status: 'running',
+        createdAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+    };
+    const s = new PriorityScheduler({
+        runner, body: makeBody(), stateDir: tmpDir(), maxTaskMs: 15 * 60_000,
+    });
+    await s.tick();
+    assert.equal(runner.cancels.length, 1);
+    assert.match(runner.cancels[0], /超过 15 分钟上限/);
+});
+
+test('a fresh chore and an old player task are not reaped', async () => {
+    const runner = makeRunner();
+    runner.busy = true;
+    runner.task = {
+        owner: 'schedule:harvest_wheat', status: 'running',
+        createdAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    const s = new PriorityScheduler({
+        runner, body: makeBody(), stateDir: tmpDir(), maxTaskMs: 15 * 60_000,
+    });
+    await s.tick();
+    assert.equal(runner.cancels.length, 0);
+
+    runner.task = {
+        owner: 'player:Steve', status: 'running',
+        createdAt: new Date(Date.now() - 60 * 60_000).toISOString(),
+    };
+    await s.tick();
+    assert.equal(runner.cancels.length, 0);
+});

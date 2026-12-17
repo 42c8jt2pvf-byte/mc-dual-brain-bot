@@ -51,11 +51,12 @@ function mergeJobs(saved = []) {
 }
 
 export class PriorityScheduler {
-    constructor({ runner, body, trace = () => {}, log = console.log, stateDir }) {
+    constructor({ runner, body, trace = () => {}, log = console.log, stateDir, maxTaskMs = 15 * 60_000 }) {
         this.runner = runner;
         this.body = body;
         this.trace = trace;
         this.log = log;
+        this.maxTaskMs = Math.max(60_000, Number(maxTaskMs) || 15 * 60_000);
         this.file = path.join(stateDir, 'schedule.json');
         this.jobs = mergeJobs(this.load());
         this.activeJobId = null;
@@ -184,9 +185,33 @@ export class PriorityScheduler {
             .sort((a, b) => Number(b.priority || 0) - Number(a.priority || 0))[0] || null;
     }
 
+    /** Cancel a background chore that has overrun its time budget.
+     *
+     * Scheduled jobs are short, repeatable chores. A planner/skill loop can
+     * otherwise keep one chore running forever and starve both the player and
+     * the survival campaign. Player-owned tasks are never touched here.
+     */
+    async reapStaleTask(now = Date.now()) {
+        const task = this.runner?.task;
+        const owner = String(task?.owner || '');
+        if (!task || task.status !== 'running' || !owner.startsWith('schedule:')) return false;
+        const started = Date.parse(task.createdAt || '');
+        if (!Number.isFinite(started)) return false;
+        const elapsed = now - started;
+        if (elapsed < this.maxTaskMs) return false;
+        const minutes = Math.round(elapsed / 60_000);
+        const reason = `后台任务 ${owner} 连续运行 ${minutes} 分钟，超过 ${Math.round(this.maxTaskMs / 60_000)} 分钟上限`;
+        this.log(`[schedule] reap stale task: ${reason}`);
+        this.trace('schedule.reap', { owner, minutes, maxTaskMs: this.maxTaskMs });
+        await this.runner.cancel(reason);
+        return true;
+    }
+
     async tick() {
-        if (this.starting || this.runner.busy) return;
+        if (this.starting) return;
         if (this.playerActive || this.pausedByPlayer) return;
+        if (await this.reapStaleTask()) return;
+        if (this.runner.busy) return;
         const state = this.body?.lastState || await this.body?.getState?.({ fresh: true }).catch(() => null);
         if (!state?.connected) return;
         const job = this.pick(state);
