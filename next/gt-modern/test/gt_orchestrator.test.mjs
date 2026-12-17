@@ -220,6 +220,42 @@ test('vanilla gt_craft cannot pass on the body inventory claim alone', async () 
     assert.ok(!out.reason.includes('已提交合成'), `failure must not echo the skill success sentence: ${out.reason}`);
 });
 
+test('machine gt_craft must also satisfy Pack player inventory deltas', async () => {
+    const recipe = {
+        id: 'gtceu:macerator/raw_copper', machine: 'gtceu:lv_macerator',
+        inputs: [{ item: 'gtceu:raw_copper', count: 1 }],
+        outputs: [{ item: 'gtceu:crushed_copper_ore', count: 2 }],
+    };
+    const fakeSkill = {
+        name: 'gt_craft',
+        precheck: () => null,
+        run: async () => ({ ok: true, path: 'machine', recipe, jobIds: ['job_1'], reason: '机器说完成了' }),
+        verify: () => ({ ok: true, checks: [{ name: 'machine_authority', ok: true, source: 'pack', detail: 'fake' }] }),
+    };
+    // The Pack player inventory never moves; only the body claims success.
+    const pack = mkPack({ player: { name: 'DaFeiYu', inventory: { selectedSlot: 0, slots: [] } } });
+    const q = new GTOrchestrator({ body: mkBody(), pack, skills: { gt_craft: fakeSkill } });
+    q.enqueueGoal('机器合成', { steps: [{ skill: 'gt_craft', args: { recipeId: recipe.id, count: 1, position: { x: 1, y: 64, z: 2 } } }] });
+    const out = await q.runOnce();
+    assert.equal(out.ok, false);
+    assert.ok(out.checks.some((c) => c.name === 'craft_pack_out_gtceu:crushed_copper_ore_inventory' && c.ok === false), JSON.stringify(out.checks));
+    assert.ok(out.checks.some((c) => c.name === 'craft_pack_in_gtceu:raw_copper_inventory' && c.ok === false), JSON.stringify(out.checks));
+});
+
+test('a skill failure keeps its own precise reason', async () => {
+    const fakeSkill = {
+        name: 'gt_craft',
+        precheck: () => null,
+        run: async () => ({ ok: false, reason: '机器仍在加工（progress 100/200），M1 拒绝开工' }),
+        verify: () => ({ ok: false, checks: [{ name: 'machine_authority', ok: false, source: 'pack', detail: '没有机器回读' }] }),
+    };
+    const q = new GTOrchestrator({ body: mkBody(), pack: mkPack(), skills: { gt_craft: fakeSkill } });
+    q.enqueueGoal('机器合成', { steps: [{ skill: 'gt_craft', args: { recipeId: 'gtceu:macerator/raw_copper', count: 1, position: { x: 1, y: 64, z: 2 } } }] });
+    const out = await q.runOnce();
+    assert.equal(out.ok, false);
+    assert.match(out.reason, /机器仍在加工/);
+});
+
 test('planner machine batches are split into count=1 mission steps', () => {
     const q = new GTOrchestrator({ body: mkBody(), pack: mkPack() });
     const steps = q.stepsFromPlan({

@@ -72,6 +72,7 @@ GTM Pack (Forge 1.20.1 服务端只读 mod)
 **M1 权威动作边界**：`mine/place/craft/container_click/goto/sleep/baritone/drop/pickup`
 有 pack/server 前后态证据；`attack/use_item/equip` 在 Pack 没有实体血量/装备槽/物品效果端点前
 **直接 fail-closed**，不会用 body 自报冒充成功。加这些端点后再放开。
+`goto_player` 在 M1 也没有玩家位置对账，同样 fail-closed。
 `container_close` 是客户端菜单动作，Pack 看不到菜单，验收只用 body 的前后容器状态 +
 Pack 玩家在线，**不把它算作服务端证据**。
 
@@ -96,7 +97,7 @@ Pack 玩家在线，**不把它算作服务端证据**。
 | 长任务队列 | `brain/mission_queue.mjs` | 23/23 |
 | 配方 DAG | `brain/gt_planner.mjs` | 22/22 |
 | GT 技能 | `brain/gt_skills.mjs` | 44/44 |
-| 编排器 | `brain/gt_orchestrator.mjs` | 17/17 |
+| 编排器 | `brain/gt_orchestrator.mjs` | 19/19 |
 | Body 客户端 + 模拟器 | `body/client.mjs`、`body/simulator.mjs`、`body/adapter.mjs` | 18/18 |
 | Pack 只读客户端 | `pack/client.mjs`、`pack/snapshot.mjs` | 24/24 |
 | 第一台机器 E2E（模拟） | `test/first_machine_sim.test.mjs` | 3/3 |
@@ -104,7 +105,7 @@ Pack 玩家在线，**不把它算作服务端证据**。
 | 编排器 + 真 PackClient E2E | `test/orchestrator_packclient.test.mjs` | 1/1 |
 | 规划器 → gt_craft → 机器 E2E | `test/planner_to_machine_sim.test.mjs` | 2/2 |
 
-合计 `node --test` **171/171 通过**（170 个断言用例 + `test/fixtures/machine-sim.mjs`
+合计 `node --test` **173/173 通过**（172 个断言用例 + `test/fixtures/machine-sim.mjs`
 被 runner 计入的一个文件级条目）。这些是**离线契约/模拟测试**，不是
 真实 GT Modern 服上的验收；`mods/` 目前是集成规格，尚未编译/进服。
 第一台机器 E2E 用的是 `createSimulator` + 一个由模拟器状态驱动的假 Pack；真实 GTCEu
@@ -156,8 +157,8 @@ Pack 玩家在线，**不把它算作服务端证据**。
 - 机器可能在“最后一次点击”和“插入后 Pack 快照”之间就抽走输入；`machine_inserted`
   现在接受“输入仍在”或“声明产物已出现在输出槽”两种证据，同时要求 body 背包出现
   net 材料消耗，并补了同一台机器连续两次 `count=1` 合成的 E2E；
-- 验收失败时不再把技能的成功文案（“已按 … 合成”）写进 mission.reason，失败原因优先
-  用失败 check 的明细；
+- 验收失败时不再把技能的成功文案（“已按 … 合成”）写进 mission.reason；技能自己
+  返回的精确失败原因（如“机器仍在加工”）优先，其次才是派生 check 明细；
 - 原版工作台批量超过 64 时按 64 拆步；机器批量超过 512 步直接 `plan_failed`，
   避免按 goal 数量分配巨大步骤数组；`goto_player` 在 M1 也 fail-closed；
 - 机器开工前要求空闲且输入/输出槽为空，拒绝在别人正在加工或已有物料的机器上开工；

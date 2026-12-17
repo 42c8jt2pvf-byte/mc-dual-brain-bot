@@ -365,9 +365,9 @@ export class GTOrchestrator {
         // as the mission reason. Prefer the failed check details.
         const reason = ok
             ? (result?.reason || verify.reason || summary.reason)
-            : (!summary.ok
-                ? summary.reason
-                : (verify.ok === false ? (verify.reason || result?.reason) : (result?.reason || verify.reason || summary.reason)));
+            : (result?.ok === false
+                ? (result.reason || verify.reason || summary.reason)
+                : (!summary.ok ? summary.reason : (verify.reason || summary.reason)));
         const acceptance = { kind: SKILL_ACCEPT_KIND[step.skill] || step.skill, checks };
         const acceptanceErrors = validateAcceptance(acceptance);
         if (ok && acceptanceErrors.length) {
