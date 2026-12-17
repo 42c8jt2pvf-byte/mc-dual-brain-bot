@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import { SKILLS, validateSchema } from '../skills.mjs';
+import { TaskRunner } from '../task_runner.mjs';
+import { BodyBus } from '../body_client.mjs';
+
+function makeState(over = {}) {
+    return {
+        connected: true,
+        position: { x: 0, y: 64, z: 0 },
+        health: 20, food: 10,
+        inventory: { apple: 1, cobblestone: 4 },
+        freeSlots: 20,
+        nearbyEntities: [],
+        env: { inWater: false, oxygen: 20 },
+        ...over,
+    };
+}
+
+function makeBody() {
+    const state = makeState();
+    return {
+        state,
+        calls: [],
+        async getState() { return JSON.parse(JSON.stringify(state)); },
+        async call(name, args) {
+            this.calls.push({ name, args });
+            if (name === 'eat_food') {
+                state.food = 20;
+                state.health = 20;
+                return { text: `已吃下 ${args.food_name || 'apple'}（当前饱食度 20/20，血量 20/20）。` };
+            }
+            if (name === 'go_to_position') {
+                state.position = { x: args.x, y: args.y, z: args.z };
+                return { text: `已到达 (${args.x}, ${args.y}, ${args.z})。` };
+            }
+            if (name === 'collect_blocks') {
+                // deliberately do nothing: tests verification, not the body
+                return { text: `已采集 1 个 ${args.block_name}` };
+            }
+            return { text: 'ok' };
+        },
+    };
+}
+
+function makePlanner(plans) {
+    let i = 0;
+    return {
+        calls: [],
+        async next(ctx) {
+            this.calls.push(ctx);
+            const p = plans[Math.min(i++, plans.length - 1)];
+            return typeof p === 'function' ? p(ctx) : p;
+        },
+    };
+}
+
+function makeMemory() {
+    const mem = { goal: null, events: [] };
+    return {
+        mem,
+        setActiveGoal(g) { mem.goal = g; },
+        clearActiveGoal(r) { mem.events.push(r); mem.goal = null; },
+        buildPromptMemory() { return ''; },
+        remember(e) { mem.events.push(e); },
+        getRecentDialogues() { return []; },
+        getStats() { return {}; },
+    };
+}
+
+test('skill schema rejects missing required args', () => {
+    const errs = validateSchema(SKILLS.goto.schema, { x: 1, y: 2 });
+    assert.ok(errs.some(e => e.includes('z')));
+    assert.deepEqual(validateSchema(SKILLS.goto.schema, { x: 1, y: 2, z: 3 }), []);
+});
+
+test('task runner executes a plan and verifies the world', async () => {
+    const body = makeBody();
+    const bus = new BodyBus(body);
+    const planner = makePlanner([
+        { done: false, steps: [{ skill: 'eat', args: {}, expect: '吃饱' }] },
+        { done: true, steps: [], summary: '吃好了' },
+    ]);
+    const memory = makeMemory();
+    let doneText = '';
+    const runner = new TaskRunner({
+        body, bus, planner, memory,
+        stateDir: `${process.env.TEMP || '/tmp'}/mc-v7-test-${Date.now()}`,
+        log: () => {},
+        onNotify: async (t) => { doneText = t; },
+    });
+    await runner.start('吃点东西', 'test');
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && memory.mem.goal !== null) await new Promise(r => setTimeout(r, 20));
+    assert.equal(memory.mem.goal, null, 'completed task must clear the active goal');
+    assert.equal(doneText, '吃好了');
+    assert.ok(body.calls.some(c => c.name === 'eat_food'));
+});
+
+test('failed verification triggers a repair plan', async () => {
+    const body = makeBody();
+    const bus = new BodyBus(body);
+    const planner = makePlanner([
+        { done: false, steps: [{ skill: 'collect', args: { block_name: 'cobblestone', count: 1 }, expect: '挖石头' }] },
+        { done: false, steps: [{ skill: 'eat', args: {}, expect: '先恢复' }] },
+        { done: true, steps: [], summary: '修好了' },
+    ]);
+    const memory = makeMemory();
+    let notes = [];
+    const runner = new TaskRunner({
+        body, bus, planner, memory,
+        stateDir: `${process.env.TEMP || '/tmp'}/mc-v7-test-${Date.now()}`,
+        log: () => {},
+        onNotify: async (t) => notes.push(t),
+    });
+    await runner.start('挖一块石头', 'test');
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline && memory.mem.goal !== null) await new Promise(r => setTimeout(r, 20));
+    assert.equal(memory.mem.goal, null);
+    assert.ok(planner.calls.some(c => c.mode === 'repair'), 'planner must be asked to repair');
+    assert.ok(body.calls.some(c => c.name === 'eat_food'));
+});
+
+test('safety priority preempts a running task call', async () => {
+    let aborted = false;
+    const body = {
+        async call(name, args, { signal } = {}) {
+            if (name === 'collect_blocks') {
+                return new Promise((resolve, reject) => {
+                    const t = setTimeout(() => resolve({ text: 'done' }), 300);
+                    signal?.addEventListener('abort', () => {
+                        clearTimeout(t);
+                        aborted = true;
+                        reject(new Error('aborted'));
+                    }, { once: true });
+                });
+            }
+            return { text: 'ok' };
+        },
+        async preempt() {},
+    };
+    const bus = new BodyBus(body, { log: () => {} });
+    const low = bus.run('collect_blocks', {}, { priority: 50, timeoutMs: 1000 }).catch(e => e);
+    await new Promise(r => setTimeout(r, 20));
+    const high = bus.run('eat_food', {}, { priority: 100, timeoutMs: 1000 });
+    const [lowRes, highRes] = await Promise.all([low, high]);
+    assert.ok(lowRes instanceof Error, 'low priority call must be aborted');
+    assert.equal(highRes.text, 'ok');
+    assert.equal(aborted, true);
+});
+
+
+test('checkpoint resumes from the saved cursor', async () => {
+    const tmp = `${process.env.TEMP || '/tmp'}/mc-v7-resume-${Date.now()}`;
+    fs.mkdirSync(tmp, { recursive: true });
+    fs.writeFileSync(`${tmp}/task.json`, JSON.stringify({
+        id: 'task_resume', goal: '继续走到目标', owner: 'test', status: 'running',
+        plan: [
+            { skill: 'eat', args: {}, expect: '先吃', status: 'pending' },
+            { skill: 'goto', args: { x: 5, y: 64, z: 0 }, expect: '到达', status: 'pending' },
+        ],
+        cursor: 1, history: [{ skill: 'eat', args: {}, ok: true, reason: 'already done' }],
+        steps: 1, plannerCalls: 1, repairs: 0,
+    }), 'utf8');
+    const body = makeBody();
+    const bus = new BodyBus(body);
+    const planner = makePlanner([{ done: true, steps: [], summary: '恢复完成' }]);
+    const memory = makeMemory();
+    let done = false;
+    const runner = new TaskRunner({ body, bus, planner, memory, stateDir: tmp, log: () => {}, onNotify: async () => { done = true; } });
+    assert.equal(runner.load()?.cursor, 1);
+    runner.run();
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline && !done) await new Promise(r => setTimeout(r, 20));
+    assert.equal(done, true);
+    assert.ok(body.calls.some(c => c.name === 'go_to_position'), 'must resume the saved step');
+    assert.ok(!body.calls.some(c => c.name === 'eat_food'), 'must not re-run the completed step');
+    fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+
+test('replacing a task cannot pollute the new task cursor', async () => {
+    const body = makeBody();
+    body.preempt = async () => {};
+    const originalGoto = body.call.bind(body);
+    body.call = async (name, args, opts) => {
+        if (name === 'go_to_position') await new Promise(r => setTimeout(r, 150));
+        return originalGoto(name, args, opts);
+    };
+    const bus = new BodyBus(body, { log: () => {} });
+    const planner = {
+        async next(ctx) {
+            if (ctx.goal === 'A') return { done: false, steps: [{ skill: 'goto', args: { x: 1, y: 64, z: 1 }, expect: 'A' }] };
+            return { done: true, steps: [], summary: 'B done' };
+        },
+    };
+    const memory = makeMemory();
+    let bDone = '';
+    const runner = new TaskRunner({ body, bus, planner, memory, stateDir: `${process.env.TEMP || '/tmp'}/mc-v7-replace-${Date.now()}`, log: () => {}, onNotify: async t => { if (t === 'B done') bDone = t; } });
+    await runner.start('A', 'test');
+    await new Promise(r => setTimeout(r, 40));
+    await runner.start('B', 'test');
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !bDone) await new Promise(r => setTimeout(r, 20));
+    assert.equal(bDone, 'B done', 'the replacement task must finish cleanly');
+});

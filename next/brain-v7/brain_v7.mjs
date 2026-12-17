@@ -1,0 +1,681 @@
+// mc-brain-v7: a small task kernel for the live DaFeiYu body.
+//
+// Design rules:
+//   1. The body owns the 20 Hz world; this process never touches mineflayer directly.
+//   2. The planner proposes typed skills; the runtime executes and verifies them.
+//   3. Dialogue never blocks task execution; safety can preempt both.
+//   4. Every decision, skill call and verification is written to a JSONL trace.
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import OpenAI from 'openai';
+import { BodyClient, BodyBus } from './body_client.mjs';
+import {
+    SKILLS, plannerCatalog, planToolSchema, validateSchema,
+    nearestHostile, freeSlots, distance, pos, inventoryCount,
+} from './skills.mjs';
+import { TaskRunner } from './task_runner.mjs';
+import { McMemoryStore } from './mc_memory_store.mjs';
+
+const CFG = {
+    bodyUrl: process.env.BODY_MCP_URL || 'http://127.0.0.1:38765',
+    port: Number(process.env.BRAIN_HTTP_PORT || 38767),
+    baseUrl: process.env.OPENAI_BASE_URL || 'http://127.0.0.1:3425/v1',
+    model: process.env.BRAIN_MODEL || 'auto/deepseek-v4.1-flash',
+    apiKey: readApiKey(),
+    stateDir: process.env.BRAIN_STATE_DIR || '/opt/mc/state/brain-v7',
+    logFile: process.env.BRAIN_LOG || '/opt/mc/logs/brain-v7.jsonl',
+    memoryDir: process.env.MC_MEMORY_DIR || '/opt/mc/memory',
+    username: process.env.MC_USERNAME || 'DaFeiYu',
+    autoResume: process.env.AUTO_RESUME !== '0',
+};
+
+const IGNORED_SENDERS = new Set(['ViaVersion', 'CoreProtect', 'Essentials', 'LuckPerms', 'MiniMOTD', 'SkinsRestorer', 'Server', 'Console', CFG.username]);
+
+function readApiKey() {
+    try {
+        const k = JSON.parse(fs.readFileSync('/opt/mc/mindcraft/keys.json', 'utf8'));
+        return k.OPENAI_API_KEY || process.env.OPENAI_API_KEY || 'sk-dummy';
+    } catch {
+        return process.env.OPENAI_API_KEY || 'sk-dummy';
+    }
+}
+
+function ensureDir(file) {
+    try { fs.mkdirSync(path.dirname(file), { recursive: true }); } catch {}
+}
+
+function log(...args) {
+    console.log(new Date().toISOString(), ...args);
+}
+
+function makeTrace() {
+    return (type, data = {}) => {
+        try {
+            ensureDir(CFG.logFile);
+            fs.appendFileSync(CFG.logFile, JSON.stringify({ ts: new Date().toISOString(), type, ...data }) + '\n');
+        } catch {}
+    };
+}
+const trace = makeTrace();
+
+const openai = new OpenAI({ baseURL: CFG.baseUrl, apiKey: CFG.apiKey });
+const body = new BodyClient({ url: CFG.bodyUrl, log });
+const bus = new BodyBus(body, { log });
+const memory = new McMemoryStore({ memDir: CFG.memoryDir });
+
+function compactState(state, maxInv = 22) {
+    const p = pos(state);
+    const inv = Object.entries(state?.inventory || {}).sort((a, b) => b[1] - a[1]).slice(0, maxInv)
+        .map(([k, v]) => `${k}:${v}`).join(',');
+    const hostiles = (state?.nearbyEntities || []).filter(e => e.type === 'hostile')
+        .sort((a, b) => a.dist - b.dist).slice(0, 5).map(e => `${e.name}@${e.dist}`).join(',');
+    const players = (state?.nearbyEntities || []).filter(e => e.type === 'player')
+        .slice(0, 4).map(e => `${e.name}@${e.dist}`).join(',');
+    return [
+        `位置(${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)})`,
+        `血量${state?.health}/20 饥饿${state?.food}/20`,
+        state?.timeHint || '',
+        state?.env?.inWater ? `水中(氧气${state?.env?.oxygen})` : '',
+        `空位${freeSlots(state)} 手持${state?.heldItem || '空'}`,
+        inv ? `背包[${inv}]` : '背包空',
+        hostiles ? `敌对[${hostiles}]` : '附近无敌对',
+        players ? `玩家[${players}]` : '',
+        (state?.knownChestsSummary || []).length ? `箱子[${state.knownChestsSummary.slice(0, 3).join(' | ')}]` : '',
+        (state?.droppedItems || []).length ? `掉落物[${state.droppedItems.slice(0, 4).join(',')}]` : '',
+        (state?.recentEvents || []).slice(-3).join(' | '),
+    ].filter(Boolean).join(' ');
+}
+
+function stateForPrompt(state) {
+    return [
+        compactState(state),
+        `朝向${state?.env?.facing || '?'} 生物群系${state?.env?.biome || '?'}`,
+        (state?.onlineHumans || []).length ? `在线真人[${state.onlineHumans.join(',')}]` : '',
+        (state?.nearbyPlayerActivity || []).length ? `附近玩家活动[${state.nearbyPlayerActivity.join(';')}]` : '',
+        (state?.toolDurability || []).length ? `工具[${state.toolDurability.slice(0, 6).join(',')}]` : '',
+    ].filter(Boolean).join(' ');
+}
+
+// ---------------------------------------------------------------- planner
+
+class Planner {
+    constructor() { this.lastPlan = null; }
+
+    routinePlan(goal, state) {
+        const g = String(goal || '');
+        const hp = Number(state?.health || 20);
+        const food = Number(state?.food || 20);
+        const inWater = Boolean(state?.env?.inWater);
+        if (hp <= 10 || food <= 6) return this.plan('eat', {}, '先吃食物恢复状态');
+        if (inWater && Number(state?.env?.oxygen || 20) < 14) return this.plan('surface', {}, '先上浮到水面');
+        if (/(睡觉|睡一晚|过夜)/.test(g)) return this.plan('sleep', {}, '找床睡觉');
+        if (/(看.*地形|地形图|俯视图|周围.*(有什么|看看)|看看周围)/.test(g)) return this.plan('terrain', { radius: 9 }, '生成周围俯视图');
+        if (/(过来|来我|来这|跟我)/.test(g)) {
+            const m = g.match(/@?([A-Za-z0-9_]{3,16})/);
+            if (m) return this.plan('goto_player', { player_name: m[1], distance: 3 }, `走到 ${m[1]} 身边`);
+        }
+        if (/(收小麦|收割小麦|收麦子)/.test(g) && inventoryCount(state, 'wheat') < 64) {
+            return this.plan('collect', { block_name: 'wheat', count: 8 }, '收 8 个小麦');
+        }
+        return null;
+    }
+
+    plan(skill, args = {}, expect = '') {
+        return { done: false, autoComplete: true, steps: [{ skill, args, expect }], summary: '' };
+    }
+
+    async next(ctx) {
+        const routine = ctx.mode === 'new' ? this.routinePlan(ctx.goal, ctx.state) : null;
+        if (routine) {
+            this.lastPlan = routine;
+            return routine;
+        }
+        const system = [
+            '你是 Minecraft 1.21.6 玩家 DaFeiYu 的任务规划器。你只通过 submit_plan 提交计划，不直接执行。',
+            '硬规则：',
+            '1) 每步只能用一个技能，1~5 步；步骤必须能由技能真实执行并被状态校验。',
+            '2) 先自保：血量<=10 或饥饿<=6 先 eat；在水里/缺氧先 surface；敌对<=6 且血量<=12 先 flee。',
+            '3) 不重复已完成的事；背包、位置、附近方块/敌对都在状态里，不要凭空假设。',
+            '4) 存/取物用 store（一次存多种，如 {"wheat_seeds":64,"wheat":64}）或 chest deposit；它们会自动走箱子并在 destination full 时换下一个箱子。已有目标 3 格内时绝不能再 goto；也不要先 chest list 查看，直接 deposit。',
+            '5) 需要空地/农田/建筑前先 terrain 看俯视图；需要材料先 collect/craft；不要刷物品。',
+            '6) 一次给 2~4 步连贯动作（除非只剩收尾）；同一技能+同一参数不要连续重复，重复会被运行时判失败。',
+            '7) 严禁作弊、斜杠命令、RCON、/fill、/setblock、/give；只能靠背包和真实方块。',
+            '8) 目标完成时 done=true；未完成就给出下一小段可验证步骤。失败会带着真实原因让你重规划。',
+            plannerCatalog(),
+        ].join('\n');
+        const user = [
+            `模式：${ctx.mode}`,
+            `目标：${ctx.goal}`,
+            `当前状态：${stateForPrompt(ctx.state)}`,
+            ctx.memory ? `记忆：${String(ctx.memory).slice(0, 1200)}` : '',
+            ctx.note ? `注意：${ctx.note}` : '',
+            (ctx.history || []).length ? '已执行步骤（含参数，勿重复）：' + ctx.history.map(h => `- ${h.skill}(${JSON.stringify(h.args || {})}) ok=${h.ok} ${String(h.reason || '').slice(0, 120)}`).join(' | ') : '',
+            '请提交下一步计划。',
+        ].filter(Boolean).join('\n');
+        try {
+            const completion = await openai.chat.completions.create({
+                model: CFG.model,
+                messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+                tools: [planToolSchema()],
+                tool_choice: 'auto',
+                max_tokens: 1400,
+                temperature: 0.2,
+                enable_thinking: false,
+            });
+            const msg = completion.choices?.[0]?.message;
+            let args = null;
+            const call = (msg?.tool_calls || []).find(c => c?.function?.name === 'submit_plan');
+            if (call) {
+                try { args = JSON.parse(call.function.arguments || '{}'); } catch {}
+            }
+            if (!args && msg?.content) {
+                const m = String(msg.content).match(/\{[\s\S]*\}/);
+                if (m) { try { args = JSON.parse(m[0]); } catch {} }
+            }
+            if (!args) throw new Error('模型没有返回 submit_plan');
+            const steps = Array.isArray(args.steps) ? args.steps.slice(0, 5) : [];
+            const cleaned = [];
+            for (const s of steps) {
+                const skill = SKILLS[s?.skill];
+                if (!skill) continue;
+                const errs = validateSchema(skill.schema, s.args || {});
+                if (errs.length) continue;
+                cleaned.push({ skill: s.skill, args: s.args || {}, expect: String(s.expect || '').slice(0, 120) });
+            }
+            const out = { done: Boolean(args.done), steps: cleaned, summary: String(args.summary || '').slice(0, 180) };
+            this.lastPlan = out;
+            trace('planner.plan', { mode: ctx.mode, goal: ctx.goal, out });
+            log(`[planner] ${ctx.mode}: ${cleaned.map(s => s.skill).join(' -> ') || (out.done ? 'done' : 'empty')}`);
+            return out;
+        } catch (err) {
+            trace('planner.error', { mode: ctx.mode, goal: ctx.goal, error: String(err?.message || err) });
+            log(`[planner] error: ${err?.message || err}`);
+            throw err;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- dialogue
+
+const DIALOGUE_TOOLS = [
+    {
+        type: 'function',
+        function: {
+            name: 'start_task',
+            description: '玩家要求做一件具体事情时调用。把目标写成一句可执行的中文（例如：把背包里的32个圆石存进附近箱子）。系统会真的去执行。',
+            parameters: {
+                type: 'object',
+                properties: { goal: { type: 'string', description: '完整、可执行的目标' } },
+                required: ['goal'],
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'stop_task',
+            description: '玩家明确要求停止、取消、别干了时调用。',
+            parameters: { type: 'object', properties: {} },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'get_status',
+            description: '玩家询问当前任务、进度、位置、血量时调用。',
+            parameters: { type: 'object', properties: {} },
+        },
+    },
+];
+
+function looksLikeAction(message) {
+    const m = String(message || '').trim();
+    if (!m) return false;
+    if (/[？?]\s*$|吗\s*$|呢\s*$/.test(m)) return false;
+    if (/^(别|不要|停|取消|不用|算了)/.test(m)) return false;
+    return /(帮我|去把|去帮|把.+?(存|丢|扔|放|拿|挖|砍|采|收|种|建|造|修|打|搬)|存一下|清背包|整理|开箱|丢|扔|挖|砍|采|收|种|建|造|修|睡|过来|跟着)/.test(m);
+}
+
+class Dialogue {
+    constructor({ onGoal, onStop, onStatus }) {
+        this.onGoal = onGoal;
+        this.onStop = onStop;
+        this.onStatus = onStatus;
+        this.busy = false;
+        this.queue = [];
+    }
+
+    async say(text) {
+        const clean = String(text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 160);
+        if (!clean) return '';
+        // Chat sending is independent of movement/digging; do not queue behind a 55s task.
+        await body.rpc('tools/call', { name: 'chat', arguments: { message: clean } }, { timeoutMs: 8000 });
+        return clean;
+    }
+
+    statusText(state) {
+        const status = this.onStatus?.() || {};
+        const t = status.task;
+        const p = pos(state);
+        const base = `位置(${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)})，血量${state?.health}，饥饿${state?.food}`;
+        if (!t || t.status === 'idle') return `当前没有任务；${base}。`;
+        return `当前任务：${String(t.goal || '').slice(0, 80)}（${t.status}，第 ${(t.cursor || 0) + 1}/${t.planLength || 0} 步）；${base}。`;
+    }
+
+    async reply(sender, message, state, { fromBridge = false } = {}) {
+        const msg = String(message || '').trim();
+        if (!msg) return { text: '', action: 'none' };
+        if (/^(状态|进度|在干嘛|在做什么|怎么样了|到哪了)/.test(msg)) {
+            return { text: this.statusText(state), action: 'status' };
+        }
+        if (/(停下|停止|别动|别干|取消|先休息|不用做了|算了)/.test(msg)) {
+            await this.onStop?.('player stop');
+            return { text: '好，停下了。', action: 'stop' };
+        }
+        if (/(过来|来我|来这|跟我)/.test(msg)) {
+            if (fromBridge) return { text: 'QQ 这边过不去，得在游戏里叫我。', action: 'none' };
+            await this.onGoal?.(`走到玩家 ${sender} 身边`, sender);
+            return { text: '好，我过来。', action: 'goal' };
+        }
+        if (this.busy) {
+            if (this.queue.length >= 4) return { text: '', action: 'none' };
+            return new Promise(resolve => this.queue.push({ sender, msg, fromBridge, state, resolve }));
+        }
+        this.busy = true;
+        try {
+            return await this.llmReply(sender, msg, state);
+        } finally {
+            this.busy = false;
+            const next = this.queue.shift();
+            if (next) {
+                this.reply(next.sender, next.msg, next.state, { fromBridge: next.fromBridge })
+                    .then(next.resolve).catch(() => next.resolve({ text: '', action: 'none' }));
+            }
+        }
+    }
+
+    async llmReply(sender, message, state) {
+        const status = this.onStatus?.() || {};
+        const taskLine = status.task && status.task.status !== 'idle'
+            ? `当前任务：${String(status.task.goal || '').slice(0, 80)}（${status.task.status}）`
+            : '当前没有任务。';
+        const recent = memory.getRecentDialogues(6).map(d => `${d.player}: ${d.player_msg} -> ${d.bot_reply}`).join('\n');
+        const system = [
+            '你是 Minecraft 玩家 DaFeiYu（大肥鱼），有完整的身体和工具（通过 MCP body 执行）。',
+            '你能开箱子、存/取物、丢东西、采集、合成、放置、战斗、睡觉、走路。',
+            '玩家让你做事时，必须调用 start_task，把目标写成一句可执行的中文；不要回答“我没有手/我发不出去/我做不到”。',
+            '玩家只是闲聊时，不要调用工具，正常回 1~2 句。玩家明确说停/取消时才调用 stop_task。',
+            '像普通群友/老玩家，简体中文，短；不说 AI 腔，不发进度条，不列清单。',
+            `当前状态：${compactState(state)}`,
+            taskLine,
+            recent ? `最近对话：\n${recent}` : '',
+        ].filter(Boolean).join('\n');
+        try {
+            const completion = await openai.chat.completions.create({
+                model: CFG.model,
+                messages: [{ role: 'system', content: system }, { role: 'user', content: `${sender} 说：${message}` }],
+                tools: DIALOGUE_TOOLS,
+                tool_choice: 'auto',
+                max_tokens: 300,
+                temperature: 0.6,
+                enable_thinking: false,
+            });
+            const msg = completion.choices?.[0]?.message;
+            const call = (msg?.tool_calls || [])[0];
+            if (call?.function?.name) {
+                let args = {};
+                try { args = JSON.parse(call.function.arguments || '{}'); } catch {}
+                if (call.function.name === 'start_task' && args.goal) {
+                    const goal = String(args.goal).trim().slice(0, 300);
+                    await this.onGoal?.(goal, sender);
+                    return { text: `好，我去${goal}。`, action: 'goal' };
+                }
+                if (call.function.name === 'stop_task') {
+                    await this.onStop?.('player stop');
+                    return { text: '好，停下了。', action: 'stop' };
+                }
+                if (call.function.name === 'get_status') {
+                    return { text: this.statusText(state), action: 'status' };
+                }
+            }
+            let text = String(msg?.content || '').trim();
+            if (text.includes('</think>')) text = text.split('</think>').pop().trim();
+            text = text.replace(/```[\s\S]*?```/g, '').replace(/<[^>]{0,120}>/g, '').replace(/\s+/g, ' ').trim();
+            if (looksLikeAction(message)) {
+                await this.onGoal?.(message, sender);
+                return { text: `好，我去${message}。`, action: 'goal' };
+            }
+            if (!text || /调用失败|context length|brain disconnected/i.test(text)) text = '嗯，我在。';
+            return { text: text.slice(0, 160), action: 'chat' };
+        } catch (err) {
+            log(`[dialogue] error: ${err?.message || err}`);
+            if (looksLikeAction(message)) {
+                await this.onGoal?.(message, sender).catch(() => {});
+                return { text: `好，我去${message}。`, action: 'goal' };
+            }
+            return { text: '嗯，我在。', action: 'chat' };
+        }
+    }
+}
+
+// ---------------------------------------------------------------- safety
+
+class SafetyMonitor {
+    constructor() {
+        this.timer = null;
+        this.last = { eat: 0, surface: 0, flee: 0, attack: 0 };
+        this.dead = false;
+        this.safetyBusy = false;
+        this.lastHazard = '';
+        this.eatBlockedUntil = 0;
+    }
+
+    start() {
+        this.timer = setInterval(() => this.tick().catch(err => log(`[safety] tick error: ${err?.message || err}`)), 1200);
+        this.timer.unref?.();
+    }
+
+    stop() {
+        if (this.timer) clearInterval(this.timer);
+        this.timer = null;
+    }
+
+    onDeath() {
+        this.dead = true;
+        runner.pause('death');
+        trace('safety.death', {});
+        log('[safety] death detected; task paused');
+    }
+
+    onSpawn() {
+        if (!this.dead) return;
+        this.dead = false;
+        trace('safety.spawn', {});
+        log('[safety] respawned; will resume task in 5s');
+        setTimeout(() => {
+            if (!this.dead && runner.task?.status === 'paused' && runner.pauseReason === 'death') runner.resume('respawn');
+        }, 5000);
+    }
+
+    async tick() {
+        if (this.dead || this.safetyBusy) return;
+        let state;
+        try { state = await body.getState({ fresh: true }); } catch { return; }
+        if (!state?.connected) return;
+        const hp = Number(state.health || 20);
+        const food = Number(state.food || 20);
+        const oxygen = Number(state.env?.oxygen || 20);
+        const inWater = Boolean(state.env?.inWater);
+        const hostile = nearestHostile(state);
+        const now = Date.now();
+        const recent = (state.recentEvents || []).join(' ');
+        const attacker = (recent.match(/来源[:：]([A-Za-z0-9_]{3,16})/) || [])[1] || '';
+        const underAttack = Boolean(attacker) && hostile && hostile.dist <= 12;
+        const canSurface = inWater && oxygen < 14 && now - this.last.surface > 10000;
+        const canFlee = (underAttack || (hostile && hostile.dist <= 8)) && (hp <= 16 || food <= 6) && now - this.last.flee > 10000;
+        const canEat = food < 20 && now > this.eatBlockedUntil && (food <= 6 || hp <= 10) && now - this.last.eat > 8000;
+
+        let hazard = '';
+        if (canSurface) hazard = 'surface';
+        else if (canFlee && hp <= 12) hazard = 'flee';
+        else if (canEat) hazard = 'eat';
+        else if (canFlee) hazard = 'flee';
+
+        if (hazard) {
+            this.lastHazard = hazard;
+            await this.act(hazard, state);
+            return;
+        }
+        if (runner.paused && runner.pauseReason === 'safety') {
+            runner.resume('safety cleared');
+        }
+        this.lastHazard = '';
+    }
+
+    async act(kind, state) {
+        this.safetyBusy = true;
+        const wasPaused = runner.paused;
+        if (!wasPaused) runner.pause(`safety:${kind}`);
+        try {
+            if (kind === 'eat') {
+                this.last.eat = Date.now();
+                const foodName = ['cooked_beef', 'cooked_porkchop', 'bread', 'apple', 'carrot', 'beef', 'mutton']
+                    .find(f => inventoryCount(state, f) > 0);
+                const res = await bus.run('eat_food', foodName ? { food_name: foodName } : {}, { priority: 100, timeoutMs: 30000 });
+                const text = String(res.text || '');
+                if (/Food is full|饱食度.*满/i.test(text)) this.eatBlockedUntil = Date.now() + 60000;
+                log(`[safety] eat: ${text.slice(0, 100)}`);
+                trace('safety.act', { kind, foodName, result: text.slice(0, 200) });
+            } else if (kind === 'surface') {
+                this.last.surface = Date.now();
+                const res = await bus.run('go_to_surface', {}, { priority: 100, timeoutMs: 30000 });
+                log(`[safety] surface: ${String(res.text || '').slice(0, 100)}`);
+                trace('safety.act', { kind, result: String(res.text || '').slice(0, 200) });
+            } else if (kind === 'flee') {
+                this.last.flee = Date.now();
+                const res = await bus.run('move_away', { distance: 14 }, { priority: 100, timeoutMs: 30000 });
+                log(`[safety] flee: ${String(res.text || '').slice(0, 100)}`);
+                trace('safety.act', { kind, result: String(res.text || '').slice(0, 200) });
+            }
+        } catch (err) {
+            log(`[safety] action ${kind} failed: ${err?.message || err}`);
+        } finally {
+            this.safetyBusy = false;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- wiring
+
+const planner = new Planner();
+const safety = new SafetyMonitor();
+let chatBusy = false;
+const chatQueue = [];
+let lastChatReply = '';
+
+const runner = new TaskRunner({
+    body, bus, planner, memory, trace,
+    stateDir: CFG.stateDir,
+    log,
+    onNotify: async (text) => {
+        const state = await body.getState().catch(() => null);
+        if (state?.onlineHumans?.length) {
+            try { await bus.run('chat', { message: String(text).slice(0, 160) }, { priority: 40, timeoutMs: 10000 }); } catch {}
+        }
+        memory.remember({ category: 'task', content: String(text).slice(0, 200), importance: 6 });
+    },
+});
+
+const dialogue = new Dialogue({
+    onGoal: async (goal, owner) => {
+        await runner.start(goal, owner);
+    },
+    onStop: async (reason) => {
+        await runner.cancel(reason);
+    },
+    onStatus: () => ({ task: runner.status, memory: memory.getStats() }),
+});
+
+async function handleChat(sender, message, { fromBridge = false } = {}) {
+    const name = String(sender || '').trim();
+    const msg = String(message || '').trim();
+    if (!name || !msg || IGNORED_SENDERS.has(name)) return [];
+    if (chatBusy) {
+        if (chatQueue.length >= 4) return [];
+        return new Promise(resolve => chatQueue.push({ name, msg, fromBridge, resolve }));
+    }
+    chatBusy = true;
+    try {
+        const state = await body.getState({ fresh: true });
+        if (!state?.connected) return ['（大肥鱼当前还没连上 MC 服务器）'];
+        const out = await dialogue.reply(name, msg, state, { fromBridge });
+        if (!out.text) return [];
+        if (!fromBridge) {
+            await dialogue.say(out.text).catch(() => {});
+        }
+        lastChatReply = out.text;
+        memory.recordDialogue(name, msg, out.text);
+        return [out.text];
+    } catch (err) {
+        log(`[chat] error: ${err?.message || err}`);
+        return [];
+    } finally {
+        chatBusy = false;
+        const next = chatQueue.shift();
+        if (next) {
+            handleChat(next.name, next.msg, { fromBridge: next.fromBridge })
+                .then(next.resolve).catch(() => next.resolve([]));
+        }
+    }
+}
+
+// ---------------------------------------------------------------- HTTP
+
+function readBody(req) {
+    return new Promise((resolve, reject) => {
+        let data = '';
+        req.on('data', c => { data += c; if (data.length > 65536) { reject(new Error('too large')); req.destroy(); } });
+        req.on('end', () => resolve(data));
+        req.on('error', reject);
+    });
+}
+
+const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const send = (code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(obj));
+    };
+    try {
+        if (req.method === 'GET' && url.pathname === '/health') {
+            return send(200, { ok: true, body: CFG.bodyUrl, model: CFG.model });
+        }
+        if (req.method === 'GET' && url.pathname === '/status') {
+            return send(200, {
+                ok: true,
+                busy: runner.busy,
+                chatBusy,
+                task: runner.status,
+                safety: { dead: safety.dead, lastHazard: safety.lastHazard },
+                model: CFG.model,
+                lastChatReply,
+                memory: memory.getStats(),
+                tools: body.tools.length,
+            });
+        }
+        if (req.method === 'GET' && url.pathname === '/dashboard') {
+            let state = null;
+            try { state = await body.getState({ fresh: true }); } catch {}
+            return send(200, {
+                ok: true,
+                serverTime: new Date().toISOString(),
+                model: CFG.model,
+                task: runner.status,
+                safety: { dead: safety.dead, lastHazard: safety.lastHazard },
+                planner: planner.lastPlan,
+                state: state || {},
+                memory: memory.getStats(),
+                recentDialogues: memory.getRecentDialogues(8),
+            });
+        }
+        if (req.method === 'GET' && url.pathname === '/trace') {
+            const n = Math.max(1, Math.min(200, Number(url.searchParams.get('n') || 50)));
+            try {
+                const lines = fs.readFileSync(CFG.logFile, 'utf8').trim().split('\n').slice(-n);
+                return send(200, { ok: true, lines: lines.map(l => { try { return JSON.parse(l); } catch { return l; } }) });
+            } catch {
+                return send(200, { ok: true, lines: [] });
+            }
+        }
+        if (req.method === 'POST' && url.pathname === '/say') {
+            const bodyJson = JSON.parse((await readBody(req)) || '{}');
+            const replies = await handleChat(bodyJson.from || '玩家', bodyJson.message || '', { fromBridge: true });
+            return send(200, { ok: true, replies });
+        }
+        if (req.method === 'POST' && url.pathname === '/goal') {
+            const bodyJson = JSON.parse((await readBody(req)) || '{}');
+            const goal = String(bodyJson.goal || '').trim();
+            if (!goal) return send(400, { ok: false, error: 'goal required' });
+            const task = await runner.start(goal, bodyJson.owner || 'player');
+            return send(200, { ok: true, task: task && { id: task.id, goal: task.goal } });
+        }
+        if (req.method === 'POST' && url.pathname === '/stop') {
+            await runner.cancel('player stop');
+            return send(200, { ok: true });
+        }
+        return send(404, { ok: false, error: 'not found' });
+    } catch (err) {
+        return send(500, { ok: false, error: String(err?.message || err) });
+    }
+});
+
+server.on('error', (err) => {
+    log(`[brain-v7] http error: ${err?.message || err}`);
+});
+
+// ---------------------------------------------------------------- events & boot
+
+async function subscribeEvents() {
+    await body.events((event, data) => {
+        if (event === 'chat') {
+            const sender = String(data.sender || '').trim();
+            const message = String(data.message || '').trim();
+            if (!sender || !message || sender === CFG.username) return;
+            trace('event.chat', { sender, message: message.slice(0, 160) });
+            handleChat(sender, message, { fromBridge: false }).catch(() => {});
+        } else if (event === 'death') {
+            safety.onDeath();
+            memory.remember({ category: 'death', content: `死亡于 ${JSON.stringify(data.pos || {})}`, importance: 6 });
+        } else if (event === 'spawn' || event === 'hello') {
+            safety.onSpawn();
+        } else if (event === 'hurt') {
+            trace('event.hurt', { data });
+        } else if (event === 'plugin_ready') {
+            trace('event.plugin_ready', { name: data.name, version: data.version });
+        }
+    });
+}
+
+async function boot() {
+    log(`[brain-v7] boot model=${CFG.model} body=${CFG.bodyUrl} port=${CFG.port}`);
+    await body.init();
+    const required = ['get_state', 'chat', 'stop_action', 'eat_food', 'go_to_surface', 'go_to_position',
+        'collect_blocks', 'craft_item', 'place_block', 'dig_block', 'chest_action', 'sleep_in_bed', 'move_away'];
+    const missing = required.filter(t => !body.hasTool(t));
+    if (missing.length) log(`[brain-v7] WARNING missing body tools: ${missing.join(', ')}`);
+    log(`[brain-v7] body tools=${body.tools.length}; memory=${JSON.stringify(memory.getStats())}`);
+
+    const loaded = runner.load();
+    if (loaded && ['running', 'paused', 'blocked'].includes(loaded.status)) {
+        log(`[brain-v7] resume checkpoint ${loaded.id}: ${loaded.goal.slice(0, 80)}`);
+        runner.task = loaded;
+        runner.paused = false;
+        runner.task.status = 'running';
+        runner.run().catch(err => log(`[brain-v7] resume error: ${err?.message || err}`));
+    } else {
+        const goal = memory.getActiveGoal();
+        if (CFG.autoResume && goal?.goal) {
+            log(`[brain-v7] auto-resume active goal: ${String(goal.goal).slice(0, 80)}`);
+            setTimeout(() => runner.start(goal.goal, goal.owner || 'autonomous').catch(err => log(`[brain-v7] auto start error: ${err?.message || err}`)), 2000);
+        }
+    }
+
+    safety.start();
+    server.listen(CFG.port, '127.0.0.1', () => log(`[brain-v7] HTTP on 127.0.0.1:${CFG.port}`));
+    subscribeEvents().catch(err => log(`[brain-v7] events error: ${err?.message || err}`));
+}
+
+process.on('SIGTERM', () => {
+    log('[brain-v7] SIGTERM');
+    try { runner.save(); } catch {}
+    safety.stop();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1500).unref();
+});
+
+boot().catch(err => {
+    console.error('[brain-v7] fatal:', err);
+    process.exit(1);
+});

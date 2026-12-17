@@ -1,0 +1,26 @@
+[Unit]
+Description=Minecraft DaFeiYu Task-Kernel Brain v7 (body stays connected)
+After=network.target mc-body-mcp.service
+Wants=mc-body-mcp.service
+PartOf=mc-paper.service
+
+[Service]
+Type=simple
+User=mc
+Group=mc
+WorkingDirectory=/opt/mc/brain-v7
+Environment=NODE_PATH=/opt/mc/mindcraft/node_modules
+Environment=BODY_MCP_URL=http://127.0.0.1:38765
+Environment=BRAIN_HTTP_PORT=38769
+Environment=BRAIN_STATE_DIR=/opt/mc/state/brain-v7
+Environment=BRAIN_LOG=/opt/mc/logs/brain-v7.jsonl
+Environment=MC_MEMORY_DIR=/opt/mc/memory
+Environment=AUTO_RESUME=1
+Environment=HOME=/opt/mc
+ExecStart=/usr/local/node-v22.11.0/bin/node --experimental-sqlite --max-old-space-size=128 /opt/mc/brain-v7/brain_v7.mjs
+Restart=always
+RestartSec=3
+MemoryMax=180M
+
+[Install]
+WantedBy=multi-user.target
