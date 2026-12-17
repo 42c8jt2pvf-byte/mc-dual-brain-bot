@@ -12,6 +12,17 @@ import { skillByName, validateSchema, distance, pos } from './skills.mjs';
 
 class PausedError extends Error {}
 
+// Looking around or walking somewhere is not progress toward most goals. If a
+// plan only "succeeds" on these steps while every real action fails, counting
+// them as progress hides a loop forever (e.g. scan -> failed torch -> repair).
+const READ_ONLY_SKILLS = new Set(['goto', 'goto_player', 'terrain', 'scan', 'build_check', 'sleep']);
+
+function isReadOnlyStep(step) {
+    if (READ_ONLY_SKILLS.has(step?.skill)) return true;
+    if (step?.skill === 'chest' && step?.args?.action === 'list') return true;
+    return false;
+}
+
 export class TaskRunner {
     constructor({ body, bus, planner, memory, trace, stateDir, log = console.log, onNotify = () => {}, onPluginResult = () => {}, onTaskEnd = () => {} }) {
         this.body = body;
@@ -38,6 +49,16 @@ export class TaskRunner {
 
     get busy() {
         return Boolean(this.task && ['running', 'paused', 'blocked'].includes(this.task.status));
+    }
+
+    /** Fire-and-forget user notification; a broken notifier must not abort
+     * completion/failure bookkeeping (including onTaskEnd). */
+    notify(message) {
+        try {
+            Promise.resolve(this.onNotify?.(message)).catch(() => {});
+        } catch {
+            // ignored
+        }
     }
 
     get lastStep() {
@@ -165,8 +186,10 @@ export class TaskRunner {
                 if (result.ok) this.stats.ok++;
                 else this.stats.failed++;
                 if (result.ok) {
-                    task.planHadOk = true;
-                    task.failStreak = 0;
+                    if (!isReadOnlyStep(step)) {
+                        task.planHadOk = true;
+                        task.failStreak = 0;
+                    }
                 } else {
                     task.failStreak = (task.failStreak || 0) + 1;
                 }
@@ -415,7 +438,7 @@ export class TaskRunner {
         this.memory?.clearActiveGoal?.('completed');
         this.trace('task.done', { id: task.id, summary });
         this.log(`[task] done: ${summary}`);
-        this.onNotify?.(summary).catch?.(() => {});
+        this.notify(summary);
         this.onTaskEnd?.({ status: 'done', task, summary });
         try { fs.rmSync(this._file(), { force: true }); } catch {}
     }
@@ -431,7 +454,7 @@ export class TaskRunner {
         this.memory?.clearActiveGoal?.('failed');
         this.trace('task.fail', { id: task.id, reason });
         this.log(`[task] failed: ${reason}`);
-        this.onNotify?.(`任务失败：${reason}`).catch?.(() => {});
+        this.notify(`任务失败：${reason}`);
         this.onTaskEnd?.({ status: 'failed', task, reason });
         try { fs.rmSync(this._file(), { force: true }); } catch {}
     }

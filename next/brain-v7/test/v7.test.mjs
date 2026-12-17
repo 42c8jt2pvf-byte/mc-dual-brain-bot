@@ -122,6 +122,38 @@ test('failed verification triggers a repair plan', async () => {
     assert.ok(body.calls.some(c => c.name === 'eat_food'));
 });
 
+test('read-only successes do not hide three plans with no real progress', async () => {
+    const body = makeBody();
+    const bus = new BodyBus(body);
+    // Every plan starts with a successful goto/scan and then fails its real
+    // action (collect's body reply does not change the inventory). Before the
+    // fix, the goto reset both progress counters and the task looped forever.
+    const plan = (x) => ({
+        done: false,
+        steps: [
+            { skill: 'goto', args: { x, y: 64, z: 0 }, expect: '走过去' },
+            { skill: 'scan', args: { radius: 8 }, expect: '看一下' },
+            { skill: 'collect', args: { block_name: 'cobblestone', count: 1 }, expect: '挖石头' },
+        ],
+    });
+    const planner = makePlanner([plan(1), plan(2), plan(3), plan(4)]);
+    const memory = makeMemory();
+    const ends = [];
+    const runner = new TaskRunner({
+        body, bus, planner, memory,
+        stateDir: `${process.env.TEMP || '/tmp'}/mc-v7-test-loop-${Date.now()}`,
+        log: () => {},
+        onTaskEnd: (info) => ends.push(info),
+    });
+    await runner.start('挖一块石头', 'test');
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && memory.mem.goal !== null) await new Promise(r => setTimeout(r, 20));
+    assert.equal(memory.mem.goal, null);
+    assert.equal(ends.at(-1)?.status, 'failed');
+    assert.match(ends.at(-1)?.reason || '', /连续 3 轮计划没有成功步骤/);
+    assert.equal(planner.calls.length, 3, 'must fail after three no-progress plans');
+});
+
 test('safety priority preempts a running task call', async () => {
     let aborted = false;
     const body = {
