@@ -21,6 +21,7 @@ import { classifyChat, stripUrgency, statusLine, whyLine, correctiveRule } from 
 import { parsePluginList, rankPlugins, pluginPrompt, PluginStats } from './plugin_router.mjs';
 import { PriorityScheduler } from './scheduler.mjs';
 import { SurvivalCampaign } from './survival_campaign.mjs';
+import { ClaudeCodePlanner } from './claude_planner.mjs';
 
 const CFG = {
     bodyUrl: process.env.BODY_MCP_URL || 'http://127.0.0.1:38765',
@@ -37,6 +38,9 @@ const CFG = {
     // Off unless explicitly enabled on a test/private server. The campaign
     // starts autonomous survival goals in the background.
     survivalCampaign: process.env.SURVIVAL_CAMPAIGN === '1',
+    // Campaign tasks only: use the server-side Claude Code CLI as planner.
+    // Chores/chat keep the existing OpenAI-compatible planner.
+    campaignClaude: process.env.CAMPAIGN_CLAUDE === '1',
 };
 
 const IGNORED_SENDERS = new Set(['ViaVersion', 'CoreProtect', 'Essentials', 'LuckPerms', 'MiniMOTD', 'SkinsRestorer', 'Server', 'Console', CFG.username]);
@@ -700,9 +704,31 @@ async function refreshPluginCatalog() {
     }
 }
 
-const planner = new Planner({
+const basePlanner = new Planner({
     pluginText: (goal) => pluginPrompt(rankPlugins(goal, pluginCatalog, pluginStats.data, 5)),
 });
+const claudePlanner = CFG.campaignClaude
+    ? new ClaudeCodePlanner({ log, trace })
+    : null;
+const planner = {
+    lastPlan: null,
+    async next(ctx) {
+        if (claudePlanner && String(ctx.task?.owner || '').startsWith('campaign:')) {
+            try {
+                const out = await claudePlanner.next(ctx);
+                this.lastPlan = out;
+                return out;
+            } catch (err) {
+                log(`[claude] campaign plan failed, fallback: ${String(err?.message || err).slice(0, 160)}`);
+                trace('claude.error', { goal: ctx.goal, error: String(err?.message || err).slice(0, 240) });
+            }
+        }
+        const out = await basePlanner.next(ctx);
+        this.lastPlan = out;
+        return out;
+    },
+};
+if (claudePlanner) log('[brain-v7] campaign planner=claude-code');
 const safety = new SafetyMonitor();
 let chatBusy = false;
 const chatQueue = [];
