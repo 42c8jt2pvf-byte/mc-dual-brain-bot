@@ -639,7 +639,7 @@ class SafetyMonitor {
         try {
             if (kind === 'eat') {
                 this.last.eat = Date.now();
-                const foodName = ['cooked_beef', 'cooked_porkchop', 'bread', 'apple', 'carrot', 'beef', 'mutton']
+                const foodName = ['cooked_beef', 'cooked_porkchop', 'bread', 'apple', 'carrot', 'potato', 'beetroot', 'beef', 'mutton']
                     .find(f => inventoryCount(state, f) > 0);
                 const res = await bus.run('eat_food', foodName ? { food_name: foodName } : {}, { priority: 100, timeoutMs: 30000 });
                 const text = String(res.text || '');

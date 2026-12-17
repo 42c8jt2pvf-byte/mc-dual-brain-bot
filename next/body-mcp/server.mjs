@@ -1580,7 +1580,7 @@ async function executeTool(name, args = {}) {
             if (eating) return '正在进食，请不要重复调用 eat_food。';
             eating = true;
             try {
-                const foods = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_cod', 'cooked_salmon', 'apple', 'carrot', 'melon_slice', 'sweet_berries', 'beef', 'mutton', 'porkchop'];
+                const foods = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_cod', 'cooked_salmon', 'apple', 'carrot', 'potato', 'beetroot', 'melon_slice', 'sweet_berries', 'beef', 'mutton', 'porkchop'];
                 let foodIt = args.food_name ? bot.inventory.items().find(i => i.name === args.food_name) : null;
                 if (!foodIt) {
                     for (const fn of foods) {
