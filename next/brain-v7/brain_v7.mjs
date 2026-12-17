@@ -808,11 +808,13 @@ async function campaignTick() {
         // for a chore that can run for many minutes. Player tasks and safety
         // pauses are never touched.
         if (!owner.startsWith('schedule:')) return;
-        const job = scheduler.job(owner.slice('schedule:'.length));
+        const job = CFG.scheduleEnabled
+            ? scheduler.job(owner.slice('schedule:'.length))
+            : null;
         if (!job || Number(job.priority || 0) >= Number(peek.urgency || 0)) return;
         log(`[campaign] preempt ${job.id} (p${job.priority}) with ${peek.id} (u${peek.urgency})`);
     } else {
-        const job = scheduler.pick(state);
+        const job = CFG.scheduleEnabled ? scheduler.pick(state) : null;
         if (job && Number(job.priority || 0) > Number(peek.urgency || 0)) return;
     }
     const goal = campaign.nextGoal(state);
