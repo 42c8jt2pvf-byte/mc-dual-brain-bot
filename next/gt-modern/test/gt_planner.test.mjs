@@ -504,3 +504,26 @@ test('a GT recipe with neither EU nor steam is skipped instead of priced at zero
     assert.deepEqual(plan.steps, [{ kind: 'gather', item: CRUSHED_COPPER, count: 2, reason: 'no_recipe' }]);
     assert.match(plan.reason, /no_recipe/);
 });
+
+test('a vanilla furnace recipe is refused with an explicit unsupported code', () => {
+    const smelting = recipe({
+        id: 'minecraft:iron_ingot_from_smelting_raw_iron',
+        type: 'minecraft:smelting',
+        machine: 'minecraft:furnace',
+        tier: 'NONE',
+        euPerTick: 0,
+        steamPerTick: 0,
+        durationTicks: 200,
+        inputs: [{ item: 'minecraft:raw_iron', count: 1, chance: 1, catalyst: false }],
+        outputs: [{ item: 'minecraft:iron_ingot', count: 1, chance: 1 }],
+    });
+    const plan = planCraft({
+        goal: 'minecraft:iron_ingot',
+        count: 1,
+        recipes: [smelting],
+        inventory: { 'minecraft:raw_iron': 1 },
+        machines: ['minecraft:furnace'],
+    });
+    assert.equal(plan.ok, false, 'the body craft action cannot drive a furnace in M1');
+    assert.match(plan.reason, /unsupported_furnace/);
+});

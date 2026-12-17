@@ -11,21 +11,23 @@ const POS = { x: 1, y: 64, z: 0 };
 const TOKEN = 'test-writer-token';
 const item = (id, count) => ({ id, count, nbtHash: null });
 
+const RECIPE = {
+    schemaVersion: 'gtm.v1',
+    id: 'gtceu:macerator/raw_copper',
+    type: 'gtceu:macerator',
+    machine: 'gtceu:lv_macerator',
+    tier: 'LV',
+    euPerTick: 2,
+    durationTicks: 200,
+    inputs: [{ item: 'gtceu:raw_copper', count: 1 }],
+    outputs: [{ item: 'gtceu:crushed_copper_ore', count: 2 }],
+    fluidInputs: [],
+    fluidOutputs: [],
+    fingerprint: 'sha256:sim',
+};
+
 function fakePack(sim) {
-    const recipe = {
-        schemaVersion: 'gtm.v1',
-        id: 'gtceu:macerator/raw_copper',
-        type: 'gtceu:macerator',
-        machine: 'gtceu:lv_macerator',
-        tier: 'LV',
-        euPerTick: 2,
-        durationTicks: 200,
-        inputs: [{ item: 'gtceu:raw_copper', count: 1 }],
-        outputs: [{ item: 'gtceu:crushed_copper_ore', count: 2 }],
-        fluidInputs: [],
-        fluidOutputs: [],
-        fingerprint: 'sha256:sim',
-    };
+    const recipe = RECIPE;
     const processor = createMachineSim(sim, { position: POS, recipe });
     return {
         async players(name) {
@@ -188,4 +190,59 @@ test('pause/resume does not replay an in-flight skill step (stable job ids)', as
     const retryIds = seenClicks.slice(3).map((c) => c.id);
     assert.ok(retryIds.length > 0, 'the resumed skill must actually try its first click');
     assert.ok(retryIds.every((id) => originalIds.has(id)), `retry must reuse stable ids, not fresh ones: ${JSON.stringify(retryIds)}`);
+});
+
+test('gt_craft verification rejects a machine that claims completion without consuming input or producing the recipe output', async (t) => {
+    const sim = await createSimulator({
+        token: TOKEN,
+        initialState: {
+            username: 'DaFeiYu',
+            position: { x: 0, y: 64, z: 0 },
+            blocks: [{ position: POS, id: 'gtceu:lv_macerator' }],
+            containers: {
+                '1,64,0': { type: 'gtceu:lv_macerator', title: 'LV Macerator', items: [] },
+            },
+            inventory: [
+                { slot: 0, item: item('minecraft:iron_pickaxe', 1) },
+                { slot: 9, item: item('gtceu:raw_copper', 2) },
+            ],
+        },
+    });
+    t.after(() => sim.close());
+    const body = new BodyAdapter(new BodyClient({ url: sim.url, token: TOKEN }));
+    const pack = fakePack(sim);
+    // A lying Pack: progress says complete, but the machine input is still
+    // there and the declared output slot is empty.
+    pack.machine = async (q) => {
+        const p = q?.position || q;
+        if (p.x !== POS.x || p.y !== POS.y || p.z !== POS.z) return null;
+        const slot = (index) => {
+            const found = sim.getState().container?.slots?.find((s) => s.slot === index);
+            return found
+                ? { slot: index, empty: found.empty === true, item: found.item ? { ...found.item } : null }
+                : { slot: index, empty: true, item: null };
+        };
+        return {
+            schemaVersion: 'gtm.v1', fingerprint: 'sha256:sim', id: 'gtceu:lv_macerator',
+            dimension: 'minecraft:overworld', position: { ...POS }, tier: 'LV',
+            euStored: 1000, euCapacity: 1000, progress: 200, maxProgress: 200,
+            recipeId: RECIPE.id,
+            inputs: [slot(0)], outputs: [{ slot: 1, empty: true, item: null }],
+            fluidInputs: [], fluidOutputs: [], source: 'gtceu',
+        };
+    };
+
+    const q = new GTOrchestrator({ body, pack });
+    const enq = q.enqueueGoal('假完成', {
+        steps: [{ skill: 'gt_craft', args: { recipeId: RECIPE.id, count: 1, position: POS }, expect: '磨粉' }],
+    });
+    assert.equal(enq.ok, true, enq.reason);
+    const out = await q.runOnce();
+    assert.equal(out.ok, false, 'a fake completion must not pass acceptance');
+    assert.ok(out.checks.some((c) => c.name === 'machine_input_consumed:gtceu:raw_copper' && c.ok === false),
+        JSON.stringify(out.checks));
+    assert.ok(out.checks.some((c) => c.name === 'machine_output:gtceu:crushed_copper_ore' && c.ok === false),
+        JSON.stringify(out.checks));
+    assert.equal(sim.getState().inventory.slots.some((s) => s.item?.id === 'gtceu:crushed_copper_ore'), false,
+        'no output may appear from a fake completion');
 });

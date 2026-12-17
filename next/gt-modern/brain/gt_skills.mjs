@@ -31,6 +31,7 @@
 // against a real GTCEu GUI.
 
 import { validateMachine, validateRecipe, validateQuest } from '../contract/v1/types.mjs';
+import { isFurnaceRecipe } from './recipe_kinds.mjs';
 
 export const SCHEMA_VERSION = 'gtm.v1';
 
@@ -1448,6 +1449,13 @@ async function runMachineCraft(ctx, args, recipe, result, { signal } = {}) {
         result.reason = `机器配方 ${recipe.machine} 必须在 args.position 指定机器坐标（M1 不猜机器位置）`;
         return result;
     }
+    // M1 drives one GT operation at a time. Inserting count batches and waiting
+    // for a single progress cycle would silently leave most inputs unprocessed;
+    // refuse instead of reporting a batch that never happened.
+    if (Number(args.count) !== 1) {
+        result.reason = 'M1 机器合成只支持 count=1（GT 机器逐次加工，批量语义尚未实现）';
+        return result;
+    }
     let state = await ctx.state();
     if (!containerMatchesPosition(state?.container, position)) {
         const open = await runOpenMachine(ctx, { position }, { signal });
@@ -1465,6 +1473,7 @@ async function runMachineCraft(ctx, args, recipe, result, { signal } = {}) {
     }
 
     const machineAtStart = await machineProof(ctx, position);
+    result.machineBefore = machineAtStart;
     if (!machineAtStart.machine || machineShapeError(machineAtStart.machine)) {
         result.reason = `机器不可读：${machineAtStart.machine ? machineShapeError(machineAtStart.machine) : machineAtStart.error || 'Pack 没有返回机器'}`;
         return result;
@@ -1512,6 +1521,11 @@ async function runMachineCraft(ctx, args, recipe, result, { signal } = {}) {
         result.reason = `等待机器完成失败：${waited.reason}`;
         return result;
     }
+    // Snapshot from the poll that observed completion, before extraction. This
+    // is the Pack evidence that the recipe inputs were consumed and the recipe
+    // outputs existed without trusting the body.
+    result.waitMachine = waited.machineSource === 'pack' ? waited.machine || null : null;
+    result.waitMachineSource = waited.machineSource || null;
 
     const proof = await machineProof(ctx, position);
     const machine = proof.machine;
@@ -1519,7 +1533,11 @@ async function runMachineCraft(ctx, args, recipe, result, { signal } = {}) {
         result.reason = `无法读取产物槽：${machine ? machineShapeError(machine) : '没有机器状态'}`;
         return result;
     }
+    const recipeOutputs = new Set((recipe.outputs || []).map((out) => out.item));
     for (const out of machineOutputItems(machine)) {
+        // Only take items this recipe declares. Extracting every output slot
+        // would let the bot steal an unrelated product left by another job.
+        if (!recipeOutputs.has(out.item.id)) continue;
         const take = Math.min(64, Number(out.item.count) || 0);
         if (take < 1) continue;
         const extracted = await runExtract(ctx, { position, slot: out.slot, count: take }, { signal });
@@ -1564,6 +1582,11 @@ async function runCraft(ctx, args, { signal } = {}) {
         return result;
     }
     result.recipe = recipe;
+
+    if (isFurnaceRecipe(recipe)) {
+        result.reason = `M1 不支持熔炉/冶炼配方 ${recipe.id}：body craft 只驱动工作台，Pack 也没有熔炉 BlockEntity 的权威回读`;
+        return result;
+    }
 
     const missing = recipeMaterialNeeds(recipe, args.count)
         .map((need) => ({ ...need, have: inventoryCount(state, need.item) }))
@@ -1616,12 +1639,66 @@ function craftVerify(before, after, args, result) {
     }
 
     if (result?.path === 'machine') {
-        const machine = result?.proofAfter?.source === 'pack' ? result.proofAfter.machine : null;
+        const beforeProof = result?.machineBefore?.source === 'pack' ? result.machineBefore.machine : null;
+        const waitMachine = result?.waitMachineSource === 'pack' ? result.waitMachine : null;
+        const afterMachine = result?.proofAfter?.source === 'pack' ? result.proofAfter.machine : null;
         checks.push(mkCheck(
             'machine_authority',
-            !!machine && !machineShapeError(machine),
+            !!waitMachine && !machineShapeError(waitMachine),
             'pack',
-            machine ? (machineShapeError(machine) || `Pack 机器 ${machine.id} 已回读`) : '没有机器回读，无法做权威验收',
+            waitMachine ? (machineShapeError(waitMachine) || `Pack 机器 ${waitMachine.id} 完成时已回读`) : '没有等待完成时的机器回读，无法做权威验收',
+        ));
+        checks.push(mkCheck(
+            'machine_before',
+            !!beforeProof && !machineShapeError(beforeProof),
+            'pack',
+            beforeProof ? (machineShapeError(beforeProof) || `动作前 Pack 机器 ${beforeProof.id} 可读`) : '没有动作前的机器快照，无法计算输入/输出增量',
+        ));
+        if (waitMachine && !machineShapeError(waitMachine)) {
+            checks.push(mkCheck(
+                'machine_identity',
+                waitMachine.id === recipe.machine,
+                'pack',
+                `完成时机器 ${waitMachine.id}（配方需要 ${recipe.machine}）`,
+            ));
+            // Only bind recipeId when the pack exposes it for the running
+            // recipe; some GT versions clear it as soon as the cycle ends.
+            if (isStr(waitMachine.recipeId, 1, 160)) {
+                checks.push(mkCheck(
+                    'machine_recipe',
+                    waitMachine.recipeId === recipe.id,
+                    'pack',
+                    `完成时机器配方 ${waitMachine.recipeId}（期望 ${recipe.id}）`,
+                ));
+            }
+            for (const need of recipeMaterialNeeds(recipe, count)) {
+                const atStart = machineItemCount(beforeProof, 'inputs', need.item);
+                const left = machineItemCount(waitMachine, 'inputs', need.item);
+                checks.push(mkCheck(
+                    `machine_input_consumed:${need.item}`,
+                    left === atStart,
+                    'pack',
+                    `机器输入 ${need.item} ${atStart}->${left}（应回到动作前数量）`,
+                ));
+            }
+            for (const out of recipe.outputs || []) {
+                if ((out.chance ?? 1) < 1) continue;
+                const expected = (Number(out.count) || 0) * count;
+                const atStart = machineItemCount(beforeProof, 'outputs', out.item);
+                const produced = machineItemCount(waitMachine, 'outputs', out.item);
+                checks.push(mkCheck(
+                    `machine_output:${out.item}`,
+                    produced >= atStart + expected,
+                    'pack',
+                    `机器输出 ${out.item} ${atStart}->${produced}（期望 +${expected}）`,
+                ));
+            }
+        }
+        checks.push(mkCheck(
+            'machine_after',
+            !!afterMachine && !machineShapeError(afterMachine),
+            'pack',
+            afterMachine ? (machineShapeError(afterMachine) || `取出后 Pack 机器 ${afterMachine.id} 可读`) : '取出后没有机器回读',
         ));
     }
 

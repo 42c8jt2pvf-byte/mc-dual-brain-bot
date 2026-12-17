@@ -25,6 +25,8 @@
 //      overclock EU math, no chanceBoost added to output chance, no parallel
 //      yield multiplication. A recipe with euPerTick 0 and no steam is skipped.
 
+import { isFurnaceRecipe } from './recipe_kinds.mjs';
+
 const DEFAULTS = Object.freeze({
     maxDepth: 8,
     maxNodes: 2000,
@@ -171,6 +173,10 @@ function normalizeRecipe(raw) {
         fluidInputs: normalizeFluids(raw.fluidInputs),
         fluidOutputs: normalizeFluids(raw.fluidOutputs),
         constraints: normalizeConstraints(raw),
+        // The body's `craft` action only drives a crafting table/recipe book.
+        // Furnace-style blocks need a Pack-authoritative BlockEntity readback
+        // that M1 does not have, so they must not be planned as executable.
+        unsupported: isFurnaceRecipe(raw) ? 'unsupported_furnace' : null,
     };
 }
 
@@ -323,7 +329,8 @@ export function planCraft(input = {}) {
     function candidatesFor(item, need) {
         const all = byOutput.get(item);
         if (!all || all.length === 0) return { list: [], code: 'no_recipe' };
-        const byMachine = machineSet === null ? all : all.filter((r) => machineSet.has(r.machine));
+        const supported = all.filter((r) => !r.unsupported);
+        const byMachine = machineSet === null ? supported : supported.filter((r) => machineSet.has(r.machine));
         const list = [];
         for (const recipe of byMachine) {
             const target = targetYield(recipe, item, allowChanceOutputs);
@@ -340,7 +347,10 @@ export function planCraft(input = {}) {
             });
         }
         if (list.length === 0) {
-            return { list: [], code: byMachine.length === 0 ? 'machine_missing' : 'chance_output_not_allowed' };
+            const code = byMachine.length === 0
+                ? (supported.length === 0 ? 'unsupported_furnace' : 'machine_missing')
+                : 'chance_output_not_allowed';
+            return { list: [], code };
         }
         list.sort((a, b) => a.tierRank - b.tierRank || a.eu - b.eu || a.ticks - b.ticks || cmpStr(a.recipe.id, b.recipe.id));
         return { list, code: null };

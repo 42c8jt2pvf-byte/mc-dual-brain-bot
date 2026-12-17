@@ -832,6 +832,28 @@ test('gt_craft refuses a machine recipe without a machine position', async () =>
     assert.equal(world.acts.length, 0);
 });
 
+test('gt_craft refuses a vanilla furnace recipe before touching the body', async () => {
+    const recipe = makeRecipe({
+        id: 'minecraft:iron_ingot_from_smelting_raw_iron',
+        type: 'minecraft:smelting',
+        machine: 'minecraft:furnace',
+        tier: 'NONE',
+        euPerTick: 0,
+        durationTicks: 200,
+        inputs: [{ item: 'minecraft:raw_iron', count: 1, chance: 1, catalyst: false }],
+        outputs: [{ item: 'minecraft:iron_ingot', count: 1, chance: 1 }],
+    });
+    const world = makeWorld({
+        inventorySlots: worldWithInventory({ 0: { id: 'minecraft:raw_iron', count: 1 } }),
+        recipe,
+    });
+    const ctx = makeCtx(world);
+    const result = await skillByName('gt_craft').run(ctx, { recipeId: recipe.id, count: 1 }, {});
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /不支持熔炉/);
+    assert.equal(world.acts.length, 0, 'no body action may be issued for an unsupported furnace recipe');
+});
+
 // --- quest -----------------------------------------------------------------
 
 test('gt_quest reads an available quest without changing it', async () => {
