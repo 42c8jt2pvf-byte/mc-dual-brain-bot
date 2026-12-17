@@ -100,6 +100,7 @@ export const MILESTONES = Object.freeze([
         id: 'first_night',
         title: '活过第一晚',
         priority: 5,
+        urgency: 9,
         done: (state, memory) => Boolean(memory.sawNight) && state?.isDay === true && Number(state?.health ?? 20) > 0,
         goal: (state) => {
             if (isNight(state)) {
@@ -115,6 +116,7 @@ export const MILESTONES = Object.freeze([
         id: 'food',
         title: '稳定食物',
         priority: 10,
+        urgency: 8,
         done: (state) => foodCount(state) >= 8,
         goal: () => '收集至少 8 个食物（打猎、钓鱼或收作物），烤熟；饥饿低于 16 时先吃。不要空腹去危险区域。',
     },
@@ -122,6 +124,7 @@ export const MILESTONES = Object.freeze([
         id: 'wood',
         title: '木头与工作台',
         priority: 20,
+        urgency: 5,
         done: (state) => logCount(state) >= 16,
         goal: () => '砍 16 个原木，合成工作台、木镐、木斧和木剑；把工作台放在安全位置。',
     },
@@ -129,6 +132,7 @@ export const MILESTONES = Object.freeze([
         id: 'stone',
         title: '石器与圆石',
         priority: 30,
+        urgency: 4,
         prereqs: ['wood'],
         done: (state) => count(state, 'cobblestone') >= 32
             && hasTier(state, 'pickaxe', 'stone')
@@ -139,6 +143,7 @@ export const MILESTONES = Object.freeze([
         id: 'iron',
         title: '铁器与盾牌',
         priority: 40,
+        urgency: 3,
         prereqs: ['stone'],
         done: (state) => count(state, 'iron_ingot') >= 9
             && hasTier(state, 'pickaxe', 'iron')
@@ -149,6 +154,7 @@ export const MILESTONES = Object.freeze([
         id: 'diamond',
         title: '钻石与钻石镐',
         priority: 50,
+        urgency: 3,
         prereqs: ['iron'],
         done: (state) => count(state, 'diamond') >= 3 && hasTier(state, 'pickaxe', 'diamond'),
         goal: () => '在 Y=-58 附近分支挖矿，挖到 3 个钻石并做钻石镐；带水桶、火把、方块，遇到岩浆先封路。',
@@ -157,6 +163,7 @@ export const MILESTONES = Object.freeze([
         id: 'nether_ready',
         title: '下界门准备',
         priority: 60,
+        urgency: 2,
         prereqs: ['diamond'],
         done: (state) => count(state, 'obsidian') >= 10 && count(state, 'flint_and_steel') >= 1,
         goal: () => '用钻石镐挖 10 个黑曜石，准备打火石，搭建下界门；带方块、食物、弓和盾。',
@@ -342,7 +349,7 @@ export class SurvivalCampaign {
     }
 
     /** Return the next short goal, or null when nothing is actionable/all blocked. */
-    nextGoal(state) {
+    nextGoal(state, { commit = true } = {}) {
         if (!state?.connected) return null;
         this.observe(state);
         const now = this.now();
@@ -366,12 +373,14 @@ export class SurvivalCampaign {
                 goal = null;
             }
             if (!goal) continue;
-            e.starts = (e.starts || 0) + 1;
-            e.lastStatus = 'starting';
-            this.data.currentId = m.id;
-            this.save();
-            this.trace('campaign.start', { id: m.id, starts: e.starts, goal: String(goal).slice(0, 120) });
-            return { id: m.id, title: m.title, goal };
+            if (commit) {
+                e.starts = (e.starts || 0) + 1;
+                e.lastStatus = 'starting';
+                this.data.currentId = m.id;
+                this.save();
+                this.trace('campaign.start', { id: m.id, starts: e.starts, goal: String(goal).slice(0, 120) });
+            }
+            return { id: m.id, title: m.title, goal, urgency: m.urgency ?? 0 };
         }
         // Keep the campaign from silently pretending the plan is complete when
         // only blocked milestones remain.

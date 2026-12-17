@@ -754,11 +754,18 @@ let campaignTimer = null;
  */
 async function campaignTick() {
     if (!campaign || !CFG.survivalCampaign) return;
-    if (runner.busy || scheduler.playerActive || scheduler.pausedByPlayer || scheduler.starting) return;
     const state = body.lastState || await body.getState({ fresh: true }).catch(() => null);
     if (!state?.connected) return;
-    // Let the deterministic chore table (eat/store/torch) win.
-    if (scheduler.pick(state)) return;
+    // Observe even while a chore is running so first-night/tech milestones can
+    // close from real state without waiting for the task to end.
+    campaign.observe(state);
+    if (runner.busy || scheduler.playerActive || scheduler.pausedByPlayer || scheduler.starting) return;
+    // Peek first so a higher-priority chore can still run. Campaign urgency is
+    // on the same scale as scheduler job priority (higher wins).
+    const peek = campaign.nextGoal(state, { commit: false });
+    if (!peek) return;
+    const job = scheduler.pick(state);
+    if (job && Number(job.priority || 0) > Number(peek.urgency || 0)) return;
     const goal = campaign.nextGoal(state);
     if (!goal) return;
     trace('campaign.goal', { id: goal.id, goal: goal.goal.slice(0, 160) });

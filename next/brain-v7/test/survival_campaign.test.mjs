@@ -38,6 +38,19 @@ test('an empty daytime bot starts with food, then wood', () => {
     assert.equal(second.id, 'wood');
 });
 
+test('peek returns urgency without claiming the milestone', () => {
+    const c = campaign();
+    const peek = c.nextGoal(state(), { commit: false });
+    assert.equal(peek.id, 'food');
+    assert.equal(peek.urgency, 8);
+    assert.equal(c.data.currentId, null);
+    assert.equal(c.data.milestones.food.starts, 0);
+    const claimed = c.nextGoal(state());
+    assert.equal(claimed.id, 'food');
+    assert.equal(c.data.currentId, 'food');
+    assert.equal(c.data.milestones.food.starts, 1);
+});
+
 test('inventory evidence advances the tech tree without trusting task text', () => {
     const c = campaign();
     c.nextGoal(state({ inventory: { apple: 8 } }));

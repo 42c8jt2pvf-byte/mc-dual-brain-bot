@@ -61,7 +61,8 @@ curl -s http://127.0.0.1:38769/status | jq .campaign
 
 1. 安全反射（低血/溺水/被怪贴脸）
 2. 玩家命令 `playerGoal`（会取消当前 campaign 任务）
-3. 已有 deterministic 日程 job（吃、存、火把等）
+3. 日程 job 与 campaign 按优先级比较：高优先级 chore（吃、收获、存物、火把）先跑；
+   campaign 的 `urgency` 高于当前 chore 时才开工（第一晚 9、食物 8、木头 5、石器 4…）。
 4. SurvivalCampaign
 
 玩家任务结束后，campaign 在下一个 10s tick 继续；被打断的任务算一次失败并退避。
