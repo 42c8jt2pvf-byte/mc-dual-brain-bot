@@ -29,6 +29,9 @@ const HOST = process.env.MC_HOST || '127.0.0.1';
 const PORT = Number(process.env.MC_PORT || 25565);
 const USERNAME = process.env.MC_USERNAME || 'DaFeiYu';
 const MC_VERSION = process.env.MC_VERSION || '1.21.6';
+const SERVER_PASSWORD = String(process.env.MC_SERVER_PASSWORD || '');
+const IS_LOCAL_HOST = new Set(['127.0.0.1', 'localhost', '::1']).has(HOST);
+const IS_CLUBCRAFT = HOST === 'play.clubcraft.net';
 const HTTP_PORT = Number(process.env.MCP_HTTP_PORT || 38765);
 const PLUGIN_LIB_DIR = '/opt/mc/mindcraft/plugins/library';
 const REGISTRY_FILE = path.join(PLUGIN_LIB_DIR, 'registry.json');
@@ -393,12 +396,65 @@ function getBotStateSnapshot() {
     };
 }
 
+/** ClubCraft lobby -> Survival: right-click the compass and click the Survival head. */
+async function enterClubCraftSurvival(b) {
+    if (!b || !isReady) return;
+    const compass = b.inventory.items().find(i => i.name === 'compass');
+    if (!compass) {
+        console.log('[body-mcp] ClubCraft: no lobby compass, assuming already in a game');
+        return;
+    }
+    await b.equip(compass, 'hand');
+    b.activateItem();
+    const win = await new Promise(resolve => {
+        if (b.currentWindow) return resolve(b.currentWindow);
+        const timer = setTimeout(() => resolve(null), 5000);
+        b.once('windowOpen', w => { clearTimeout(timer); resolve(w); });
+    });
+    if (!win) {
+        console.log('[body-mcp] ClubCraft: game selector did not open');
+        return;
+    }
+    // windowOpen fires before the server has necessarily filled every slot.
+    await new Promise(r => setTimeout(r, 1200));
+    const current = b.currentWindow || win;
+    const label = (s) => JSON.stringify(s?.customName || '');
+    const slot = current.slots.findIndex(s => {
+        if (!s) return false;
+        const text = label(s);
+        return text.includes('Survival') && !text.includes('Old Survival');
+    });
+    if (slot < 0) {
+        console.log(`[body-mcp] ClubCraft: Survival slot not found (title=${String(current.title)} slots=${current.slots?.length})`);
+        try { b.closeWindow(current); } catch {}
+        return;
+    }
+    await b.clickWindow(slot, 0, 0);
+    console.log(`[body-mcp] ClubCraft: clicked Survival slot ${slot}`);
+    // Survival opens a second selector with Sakura/Lagoon. Pick Sakura
+    // (higher population) and fall back to the first non-old Survival shard.
+    await new Promise(r => setTimeout(r, 1500));
+    const survival = b.currentWindow;
+    if (!survival || !/Survival Selector/i.test(String(survival.title))) {
+        console.log(`[body-mcp] ClubCraft: survival shard selector missing (title=${survival ? String(survival.title) : 'none'})`);
+        return;
+    }
+    let shard = survival.slots.findIndex(s => label(s).includes('Sakura Survival'));
+    if (shard < 0) shard = survival.slots.findIndex(s => label(s).includes('Survival') && !label(s).includes('Old Survival'));
+    if (shard < 0) {
+        console.log('[body-mcp] ClubCraft: no survival shard option');
+        try { b.closeWindow(survival); } catch {}
+        return;
+    }
+    await b.clickWindow(shard, 0, 0);
+    console.log(`[body-mcp] ClubCraft: clicked survival shard slot ${shard}`);
+}
+
 function connectBot() {
     if (reconnecting) return;
     reconnecting = true;
     isReady = false;
     console.log(`[body-mcp] connecting ${USERNAME} -> ${HOST}:${PORT} (v${MC_VERSION})...`);
-
     const b = mineflayer.createBot({
         host: HOST,
         port: PORT,
@@ -468,17 +524,26 @@ function connectBot() {
             }
         } catch {}
         try { b.armorManager?.equipAll?.(); } catch {}
-        // Auto-authenticate with local DaFeiYuGate plugin (pure-survival non-OP login gate; chat event is cancelled silently by gate)
-        setTimeout(async () => {
-            try {
-                const cfg = await fs.readFile('/opt/mc/paper/plugins/DaFeiYuGate/config.yml', 'utf8');
-                const m = cfg.match(/password:\s*["']?([^"'\r\n]+)["']?/);
-                if (m && m[1] && b && isReady) {
-                    b.chat(m[1].trim());
-                    console.log('[body-mcp] sent DaFeiYuGate login auth (non-OP)');
-                }
-            } catch {}
-        }, 800);
+        // Auto-authenticate with local DaFeiYuGate plugin only when connected to
+        // our own Paper. Never send the local gate password to a public server.
+        if (IS_LOCAL_HOST) {
+            setTimeout(async () => {
+                try {
+                    const cfg = await fs.readFile('/opt/mc/paper/plugins/DaFeiYuGate/config.yml', 'utf8');
+                    const m = cfg.match(/password:\s*["']?([^"'\r\n]+)["']?/);
+                    if (m && m[1] && b && isReady) {
+                        b.chat(m[1].trim());
+                        console.log('[body-mcp] sent DaFeiYuGate login auth (non-OP)');
+                    }
+                } catch {}
+            }, 800);
+        }
+        // ClubCraft: after /register or /login, use the lobby compass to enter Survival.
+        if (IS_CLUBCRAFT) {
+            setTimeout(() => {
+                enterClubCraftSurvival(b).catch(err => console.log(`[body-mcp] ClubCraft join error: ${err?.message || err}`));
+            }, 6000);
+        }
         console.log(`[body-mcp] ${USERNAME} spawned at (${Math.round(b.entity.position.x)}, ${Math.round(b.entity.position.y)}, ${Math.round(b.entity.position.z)}) [plugins: pathfinder,collectblock,pvp,armor-manager,auto-eat,tool]`);
         broadcastEvent('spawn', { state: getBotStateSnapshot() });
     });
@@ -486,6 +551,25 @@ function connectBot() {
     b.on('chat', (username, message) => {
         if (!username || username === b.username) return;
         broadcastEvent('chat', { sender: username, message: String(message || '') });
+    });
+
+    // Public servers with an auth plugin (e.g. ClubCraft) require /register or
+    // /login. Only react once per prompt type; never log the password.
+    let serverAuthSent = '';
+    b.on('messagestr', (message) => {
+        if (!SERVER_PASSWORD) return;
+        const text = String(message || '');
+        if (/please register your account/i.test(text)) {
+            if (serverAuthSent === 'register') return;
+            serverAuthSent = 'register';
+            b.chat(`/register ${SERVER_PASSWORD} ${SERVER_PASSWORD}`);
+            console.log('[body-mcp] sent server /register');
+        } else if (/please (?:login|log in)/i.test(text)) {
+            if (serverAuthSent === 'login') return;
+            serverAuthSent = 'login';
+            b.chat(`/login ${SERVER_PASSWORD}`);
+            console.log('[body-mcp] sent server /login');
+        }
     });
 
     b.on('death', () => {
@@ -533,7 +617,7 @@ function connectBot() {
         reconnectTimer = setTimeout(() => connectBot(), 8000);
     };
 
-    b.on('kicked', (reason) => scheduleReconnect(`kicked: ${reason}`));
+    b.on('kicked', (reason) => scheduleReconnect(`kicked: ${JSON.stringify(reason)}`));
     b.on('end', (reason) => scheduleReconnect(`end: ${reason}`));
     b.on('error', (err) => {
         console.warn('[body-mcp] socket error:', err?.message || err);
