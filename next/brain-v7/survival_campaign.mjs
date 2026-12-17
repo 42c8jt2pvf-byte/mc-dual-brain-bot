@@ -130,7 +130,7 @@ export const MILESTONES = Object.freeze([
             // Do not wander into the dark looking for trees. Survive the night
             // first; the campaign resumes this goal at dawn.
             if (state?.isDay === false || isNight(state)) return null;
-            return '先检查基地附近的箱子，列出并取出原木/木板；箱子不够时，用 scan 半径 32 找任意原木（oak/birch/spruce/acacia/jungle/dark_oak），没有就朝一个方向走 64-96 格再 scan，重复直到找到；凑够 8 个原木，合成工作台、木镐、木斧和木剑，把工作台放在安全位置。';
+            return '先检查基地附近的箱子，列出并取出原木/木板；如果在水里/海洋，先用 go_to_land 半径 64 上岸；箱子不够时，用 scan 半径 32 找任意原木（oak/birch/spruce/acacia/jungle/dark_oak），没有就朝一个方向走 64-96 格再 scan，重复直到找到；凑够 8 个原木，合成工作台、木镐、木斧和木剑，把工作台放在安全位置。';
         },
     },
     {

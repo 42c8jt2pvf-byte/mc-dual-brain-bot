@@ -41,6 +41,7 @@ const CFG = {
     // Campaign tasks only: use the server-side Claude Code CLI as planner.
     // Chores/chat keep the existing OpenAI-compatible planner.
     campaignClaude: process.env.CAMPAIGN_CLAUDE === '1',
+    claudePlannerAll: process.env.CLAUDE_PLANNER_ALL === '1',
 };
 
 const IGNORED_SENDERS = new Set(['ViaVersion', 'CoreProtect', 'Essentials', 'LuckPerms', 'MiniMOTD', 'SkinsRestorer', 'Server', 'Console', CFG.username]);
@@ -713,13 +714,14 @@ const claudePlanner = CFG.campaignClaude
 const planner = {
     lastPlan: null,
     async next(ctx) {
-        if (claudePlanner && String(ctx.task?.owner || '').startsWith('campaign:')) {
+        const campaignTask = String(ctx.task?.owner || '').startsWith('campaign:');
+        if (claudePlanner && (CFG.claudePlannerAll || campaignTask)) {
             try {
                 const out = await claudePlanner.next(ctx);
                 this.lastPlan = out;
                 return out;
             } catch (err) {
-                log(`[claude] campaign plan failed, fallback: ${String(err?.message || err).slice(0, 160)}`);
+                log(`[claude] plan failed (${campaignTask ? 'campaign' : 'task'}), fallback: ${String(err?.message || err).slice(0, 160)}`);
                 trace('claude.error', { goal: ctx.goal, error: String(err?.message || err).slice(0, 240) });
             }
         }
@@ -728,7 +730,7 @@ const planner = {
         return out;
     },
 };
-if (claudePlanner) log('[brain-v7] campaign planner=claude-code');
+if (claudePlanner) log(`[brain-v7] planner=claude-code all=${CFG.claudePlannerAll}`);
 const safety = new SafetyMonitor();
 let chatBusy = false;
 const chatQueue = [];
@@ -949,6 +951,15 @@ const server = http.createServer(async (req, res) => {
                 ok: true,
                 enabled: Boolean(campaign),
                 ...(campaign ? campaign.status(body.lastState || null) : {}),
+            });
+        }
+        if (req.method === 'POST' && url.pathname === '/campaign/ensure') {
+            await campaignTick();
+            return send(200, {
+                ok: true,
+                busy: runner.busy,
+                task: runner.task ? { owner: runner.task.owner, goal: runner.task.goal, status: runner.task.status } : null,
+                campaign: campaign ? campaign.status(body.lastState || null) : null,
             });
         }
         if (req.method === 'GET' && url.pathname === '/trace') {
