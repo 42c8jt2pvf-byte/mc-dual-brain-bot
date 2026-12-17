@@ -126,7 +126,7 @@ export const MILESTONES = Object.freeze([
         priority: 20,
         urgency: 5,
         done: (state) => logCount(state) >= 16,
-        goal: () => '砍 16 个原木，合成工作台、木镐、木斧和木剑；把工作台放在安全位置。',
+        goal: () => '先用 scan 半径 32 找 oak_log；没有就朝一个方向走 48-64 格再 scan，重复直到找到树林，不要只在基地 16 格内放弃；然后砍 16 个原木，合成工作台、木镐、木斧和木剑，把工作台放在安全位置。',
     },
     {
         id: 'stone',
