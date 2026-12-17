@@ -82,9 +82,9 @@ ssh baidu 'ln -sfn /opt/mc/mindcraft/node_modules /opt/mc/brain-v7/node_modules;
 scp next/brain-v7/deploy/mc-brain-v7.service baidu:/etc/systemd/system/
 ssh baidu 'systemctl daemon-reload; systemctl enable --now mc-brain-v7; systemctl status mc-brain-v7 --no-pager'
 
-# 3. bridge 指向 38769
+# 3. bridge 指向 38769；如果原 unit 还 Wants=mc-brain.service，先从主 unit 删掉
 scp next/brain-v7/deploy/30-bridge-v7.conf baidu:/etc/systemd/system/mc-bridge.service.d/
-ssh baidu 'systemctl daemon-reload; systemctl restart mc-bridge'
+ssh baidu 'sed -i "s/ mc-brain.service//g" /etc/systemd/system/mc-bridge.service; systemctl daemon-reload; systemctl restart mc-bridge'
 
 # 4. body 关闭小脑/自改（会短暂断开 DaFeiYu）
 scp next/brain-v7/deploy/30-body-v7.conf baidu:/etc/systemd/system/mc-body-mcp.service.d/
