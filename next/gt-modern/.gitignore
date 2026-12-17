@@ -1,0 +1,8 @@
+node_modules/
+*.log
+run/
+logs/
+state/
+token
+*.token
+.DS_Store

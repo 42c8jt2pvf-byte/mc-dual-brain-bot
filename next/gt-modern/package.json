@@ -1,0 +1,13 @@
+{
+  "name": "mc-dual-brain-bot-gt-modern",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "GT Modern 1.20.1 full-chain M1: contract, mission queue, GT planner, typed skills, body/pack clients, simulation tests.",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "test": "node --test",
+    "smoke": "node tools/m0-smoke.mjs",
+    "check": "node --check contract/v1/types.mjs"
+  }
+}

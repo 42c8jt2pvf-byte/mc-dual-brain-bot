@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "gtm.v1",
+  "fingerprint": "sha256:fixture-min",
+  "generatedAt": "2026-12-17T00:00:00Z",
+  "pack": {
+    "minecraft": "1.20.1",
+    "forge": "47.2.0",
+    "gtModern": "1.6.4",
+    "mods": [
+      { "id": "gtceu", "version": "1.6.4" },
+      { "id": "ftbquests", "version": "2001.1.0" }
+    ]
+  },
+  "items": [
+    { "id": "gtceu:crushed_copper_ore", "name": "Crushed Copper Ore", "tags": [] },
+    { "id": "gtceu:raw_copper", "name": "Raw Copper", "tags": ["forge:raw_materials/copper"] },
+    { "id": "minecraft:copper_ingot", "name": "Copper Ingot", "tags": [] }
+  ],
+  "fluids": [
+    { "id": "gtceu:steam", "name": "Steam" }
+  ],
+  "tags": [
+    { "tag": "forge:raw_materials/copper", "items": ["gtceu:raw_copper"] },
+    { "tag": "forge:ores/copper", "items": ["minecraft:copper_ore"], "resolved": false }
+  ],
+  "recipes": [
+    {
+      "id": "gtceu:macerator/raw_copper",
+      "type": "gtceu:macerator",
+      "machine": "gtceu:lv_macerator",
+      "tier": "LV",
+      "euPerTick": 2,
+      "durationTicks": 200,
+      "steamPerTick": 0,
+      "amperage": 1,
+      "parallel": 1,
+      "inputs": [{ "item": "gtceu:raw_copper", "count": 1, "chance": 1, "catalyst": false }],
+      "outputs": [{ "item": "gtceu:crushed_copper_ore", "count": 2, "chance": 1 }],
+      "fluidInputs": [],
+      "fluidOutputs": [],
+      "raw": { "chanceScale": 10000, "special": null },
+      "source": "gtceu:recipe_manager",
+      "fingerprint": "sha256:fixture-min"
+    }
+  ],
+  "machines": [
+    {
+      "id": "gtceu:lv_macerator",
+      "fingerprint": "sha256:fixture-min",
+      "dimension": "minecraft:overworld",
+      "position": { "x": 12, "y": 64, "z": -30 },
+      "tier": "LV",
+      "euStored": 64000,
+      "euCapacity": 64000,
+      "progress": 0,
+      "maxProgress": 200,
+      "recipeId": null,
+      "inputs": [{ "slot": 0, "empty": false, "item": { "id": "gtceu:raw_copper", "count": 1, "nbtHash": null } }],
+      "outputs": [{ "slot": 1, "empty": true, "item": null }],
+      "fluidInputs": [],
+      "fluidOutputs": [],
+      "maintenance": { "ok": true, "problems": [] },
+      "structure": { "formed": true, "errors": [] },
+      "source": "gtceu"
+    }
+  ],
+  "server": {
+    "tps": [20.0, 19.9, 19.8],
+    "mspt": [12.1, 13.0, 14.2],
+    "onlinePlayers": 2,
+    "maxPlayers": 8
+  },
+  "players": [
+    {
+      "name": "DaFeiYu",
+      "op": false,
+      "permissionLevel": 0,
+      "gameMode": "survival",
+      "position": { "x": 0, "y": 64, "z": 0 },
+      "inventory": {
+        "selectedSlot": 0,
+        "slots": [
+          { "slot": 0, "empty": false, "item": { "id": "minecraft:iron_pickaxe", "count": 1, "nbtHash": null } },
+          { "slot": 1, "empty": true, "item": null }
+        ]
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "dimension": "minecraft:overworld",
+      "position": { "x": 1, "y": 64, "z": 2 },
+      "id": "minecraft:copper_ore",
+      "state": { "facing": "north" }
+    }
+  ],
+  "world": {
+    "dimension": "minecraft:overworld",
+    "timeOfDay": 6000,
+    "weather": "clear"
+  },
+  "quests": [
+    {
+      "id": "quest:first_machine",
+      "provider": "ftbquests",
+      "title": "第一台机器",
+      "status": "available",
+      "prerequisites": [],
+      "tasks": [{ "kind": "item", "item": "gtceu:crushed_copper_ore", "count": 2 }],
+      "rewards": []
+    }
+  ],
+  "coverage": {
+    "providers": [
+      { "name": "items", "supported": 3, "referenceTotal": 3, "reasons": {} }
+    ]
+  }
+}
