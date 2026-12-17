@@ -230,6 +230,18 @@ const DIALOGUE_TOOLS = [
             parameters: { type: 'object', properties: {} },
         },
     },
+    {
+        type: 'function',
+        function: {
+            name: 'remember_rule',
+            description: '玩家纠正你的做法、让你以后按某种方式做时调用（例如“不要隔空挖”“挖完捡起来”“说话别太长”）。规则会写进长期记忆，规划任务时必须遵守。',
+            parameters: {
+                type: 'object',
+                properties: { rule: { type: 'string', description: '一句话规则，保留玩家原意' } },
+                required: ['rule'],
+            },
+        },
+    },
 ];
 
 function looksLikeAction(message) {
@@ -334,8 +346,14 @@ class Dialogue {
     async llmReply(sender, message, state, { allowStart = true, busy = false, status = null } = {}) {
         const statusObj = status || this.onStatus?.() || {};
         const taskLine = statusObj.task && statusObj.task.status !== 'idle'
-            ? `当前任务：${String(statusObj.task.goal || '').slice(0, 80)}（${statusObj.task.status}）`
+            ? `当前任务：${String(statusObj.task.goal || '').slice(0, 80)}（${statusObj.task.status}，第 ${(statusObj.task.cursor || 0) + 1}/${statusObj.task.planLength || 1} 步）`
             : '当前没有任务。';
+        const lastStep = statusObj.lastStep;
+        const lastLine = lastStep
+            ? `上一步结果：${lastStep.skill} ${lastStep.ok ? '成功' : '失败'}${lastStep.reason ? `（${String(lastStep.reason).slice(0, 60)}）` : ''}`
+            : '';
+        const rules = memory.getPlayerRules?.(6) || [];
+        const ruleLine = rules.length ? `玩家定过的规矩（必须遵守）：${rules.map(r => String(r.content).slice(0, 60)).join('；')}` : '';
         const recent = memory.getRecentDialogues(6).map(d => `${d.player}: ${d.player_msg} -> ${d.bot_reply}`).join('\n');
         const system = [
             '你是 Minecraft 玩家 DaFeiYu（大肥鱼），有完整的身体和工具（通过 MCP body 执行）。',
@@ -343,10 +361,14 @@ class Dialogue {
             '只有玩家明确要求你去做一件事时，才调用 start_task；评价、感慨、陈述（例如“挖矿还是如此硬核”）不要调用工具，正常聊天。',
             '玩家说“我要附魔台/帮我做个箱子/给我弄把铁镐/先把手头的矿挖完”这类具体 MC 请求，就是明确任务，必须调用 start_task，不要只回“嗯，我在”。',
             '玩家说“先做手头的 X/继续 X”时，start_task 的 goal 直接写“继续X”，不要改去做别的事；不确定就调 get_status 看当前任务。',
+            '玩家纠正你的做法（例如“不要隔空挖”“挖完捡起来”“说话短点”）时，必须调用 remember_rule 记下来，并立刻按新规矩做。',
             '不要回答“我没有手/我发不出去/我做不到”。玩家明确说停/取消时才调用 stop_task。',
-            '像普通群友/老玩家，简体中文，短；不说 AI 腔，不发进度条，不列清单。',
+            '说话像游戏公屏里的老玩家：简体中文，一句话，最多30个字；不复述任务目标，不列清单，不说 AI 腔。',
+            '只能说事实：上一步失败就说失败，任务在跑就说在跑；没看到成功结果，绝不许说“放好了/挖到了/存好了”。',
             `当前状态：${compactState(state)}`,
             taskLine,
+            lastLine,
+            ruleLine,
             busy ? '当前已有任务：玩家没有明确说“改成/先做/取消/停止”时，不要调用 start_task；先正常聊天。' : '',
             recent ? `最近对话：\n${recent}` : '',
         ].filter(Boolean).join('\n');
@@ -367,19 +389,22 @@ class Dialogue {
                 try { args = JSON.parse(call.function.arguments || '{}'); } catch {}
                 if (call.function.name === 'start_task' && args.goal) {
                     if (!allowStart) {
-                        const cur = String(statusObj.task?.goal || '当前任务').slice(0, 80);
-                        return { text: `当前正在做${cur}。要换目标请说“改成…”。`, action: 'none' };
+                        return { text: '手上有活，要换就说“改成…”。', action: 'none' };
                     }
                     const goal = String(args.goal).trim().slice(0, 300);
                     await this.onGoal?.(goal, sender);
-                    return { text: `好，我去${goal}。`, action: 'goal' };
+                    return { text: '行，这就去。', action: 'goal' };
                 }
                 if (call.function.name === 'stop_task') {
                     await this.onStop?.('player stop');
-                    return { text: '好，停下了。', action: 'stop' };
+                    return { text: '好，停了。', action: 'stop' };
                 }
                 if (call.function.name === 'get_status') {
                     return { text: this.statusText(state), action: 'status' };
+                }
+                if (call.function.name === 'remember_rule' && args.rule) {
+                    memory.remember({ category: 'rule', content: String(args.rule).slice(0, 160), player: sender, importance: 9 });
+                    return { text: '记住了。', action: 'rule' };
                 }
             }
             let text = String(msg?.content || '').trim();
@@ -387,27 +412,26 @@ class Dialogue {
             text = text.replace(/```[\s\S]*?```/g, '').replace(/<[^>]{0,120}>/g, '').replace(/\s+/g, ' ').trim();
             if (allowStart && looksLikeAction(message)) {
                 await this.onGoal?.(message, sender);
-                return { text: `好，我去${message}。`, action: 'goal' };
+                return { text: '行，这就去。', action: 'goal' };
             }
             if (!allowStart && looksLikeAction(message)) {
-                const cur = String(statusObj.task?.goal || '当前任务').slice(0, 80);
-                return { text: `当前正在做${cur}。要换目标请说“改成…”。`, action: 'none' };
+                return { text: '手上有活，要换就说“改成…”。', action: 'none' };
             }
             if (!text || /调用失败|context length|brain disconnected/i.test(text)) {
                 if (allowStart && looksLikeAction(message)) {
                     await this.onGoal?.(message, sender);
-                    return { text: `好，我去${message}。`, action: 'goal' };
+                    return { text: '行，这就去。', action: 'goal' };
                 }
-                return { text: '刚卡了一下，你再说一遍？', action: 'chat' };
+                return { text: '刚卡了一下，再说一遍？', action: 'chat' };
             }
-            return { text: text.slice(0, 160), action: 'chat' };
+            return { text: clipReply(text), action: 'chat' };
         } catch (err) {
             log(`[dialogue] error: ${err?.message || err}`);
             if (allowStart && looksLikeAction(message)) {
                 await this.onGoal?.(message, sender).catch(() => {});
-                return { text: `好，我去${message}。`, action: 'goal' };
+                return { text: '行，这就去。', action: 'goal' };
             }
-            return { text: '刚卡了一下，你再说一遍？', action: 'chat' };
+            return { text: '刚卡了一下，再说一遍？', action: 'chat' };
         }
     }
 }
@@ -588,7 +612,7 @@ const dialogue = new Dialogue({
     onStop: async (reason) => {
         await runner.cancel(reason);
     },
-    onStatus: () => ({ task: runner.status, memory: memory.getStats() }),
+    onStatus: () => ({ task: runner.status, lastStep: runner.lastStep, memory: memory.getStats() }),
 });
 
 async function handleChat(sender, message, { fromBridge = false } = {}) {

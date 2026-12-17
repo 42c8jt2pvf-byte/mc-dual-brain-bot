@@ -195,6 +195,12 @@ export class McMemoryStore {
         const sections = [];
         const seen = new Set();
 
+        // 0. Player-taught rules always come first: they override old habits.
+        const rules = this.getPlayerRules(6);
+        if (rules.length) {
+            sections.push('【玩家明确要求（必须遵守）】\n' + rules.map(r => `- ${String(r.content).slice(0, 100)}`).join('\n'));
+        }
+
         // 1. Core high-importance MC memories (core summaries + nightly digests + goals)
         const core = this.db.prepare(
             'SELECT category, content FROM memories WHERE importance >= 8 ORDER BY id DESC LIMIT 4'
@@ -314,6 +320,16 @@ export class McMemoryStore {
     }
 
     /** Persistent active/unfinished goal for Mode A auto-resume after any server restart. */
+    getPlayerRules(limit = 6) {
+        try {
+            return this.db.prepare(
+                "SELECT content FROM memories WHERE category = 'rule' ORDER BY id DESC LIMIT ?"
+            ).all(Math.max(1, Math.min(12, Number(limit) || 6)));
+        } catch {
+            return [];
+        }
+    }
+
     getActiveGoal() {
         try {
             if (!fs.existsSync(this.goalFile)) return null;

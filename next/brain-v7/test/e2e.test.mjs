@@ -219,7 +219,7 @@ test('brain v7 end-to-end over a fake body and fake model', async (t) => {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ from: 'Steve', message: '去把背包里的圆石存一下' }),
     }).then(r => r.json());
-    assert.ok(store.replies[0].includes('好，我去'), `chat-to-task reply: ${JSON.stringify(store)}`);
+    assert.ok(store.replies[0].includes('去') && [...store.replies[0]].length <= 30, `chat-to-task reply: ${JSON.stringify(store)}`);
     await waitFor(async () => {
         const st = await fetch(`${base}/status`).then(r => r.json());
         return st.task?.status === 'idle' && (fakeBody.state.inventory.cobblestone || 0) < 4;

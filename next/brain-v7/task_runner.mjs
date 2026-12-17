@@ -30,11 +30,22 @@ export class TaskRunner {
         this.pauseReason = '';
         this.abort = null;
         this.abortTaskId = '';
+        this.lastResult = null;
         this.stats = { steps: 0, ok: 0, failed: 0, replans: 0, plannerCalls: 0 };
     }
 
     get busy() {
         return Boolean(this.task && ['running', 'paused', 'blocked'].includes(this.task.status));
+    }
+
+    get lastStep() {
+        const last = this.task?.history?.slice(-1)[0] || this.lastResult;
+        if (!last) return null;
+        return {
+            skill: last.skill,
+            ok: Boolean(last.ok),
+            reason: String(last.reason || '').slice(0, 120),
+        };
     }
 
     get status() {
@@ -140,6 +151,7 @@ export class TaskRunner {
                 task.steps = (task.steps || 0) + 1;
                 task.updatedAt = new Date().toISOString();
                 task.history.push(result);
+                this.lastResult = result;
                 if (task.history.length > 24) task.history = task.history.slice(-24);
                 this.save(task);
                 this.stats.steps++;

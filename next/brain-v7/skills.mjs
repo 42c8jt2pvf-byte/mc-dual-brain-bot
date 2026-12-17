@@ -181,6 +181,17 @@ export const SKILLS = {
             required: ['block_name', 'count'],
             additionalProperties: false,
         },
+        async run(ctx, args, { signal } = {}) {
+            const res = await ctx.bus.run('collect_blocks', args, { priority: 50, timeoutMs: 60000, signal });
+            const text = String(res.text || '');
+            // Drops stay on the ground unless we walk over them; mine, then pick up.
+            if (/已采集\s*[1-9]/.test(text)) {
+                try {
+                    await ctx.bus.run('pickup_nearby_items', { radius: 6 }, { priority: 50, timeoutMs: 20000, signal });
+                } catch {}
+            }
+            return { text };
+        },
         verify(before, after, args) {
             const item = COLLECT_ITEM[args.block_name] || args.block_name;
             const delta = inventoryDelta(before, after, item);
@@ -214,8 +225,14 @@ export const SKILLS = {
             additionalProperties: false,
         },
         verify(before, after, args, result) {
+            const text = String(result?.text || '');
             const delta = inventoryDelta(before, after, args.block_name);
-            return { ok: delta < 0 && notFailed(result?.text), reason: `${args.block_name} 背包变化 ${delta}` };
+            if (delta < 0 && notFailed(text)) return { ok: true, reason: `${args.block_name} 背包变化 ${delta}` };
+            // Target already holds this block: the placement goal is satisfied.
+            if (new RegExp(`已有方块\\s*${args.block_name}(\\s|，|。|$)`).test(text)) {
+                return { ok: true, reason: `目标位置已有 ${args.block_name}` };
+            }
+            return { ok: false, reason: `${args.block_name} 背包变化 ${delta}` };
         },
     },
     dig: {
@@ -504,7 +521,9 @@ export const SKILLS = {
             additionalProperties: false,
         },
         verify(before, after, args, result) {
-            return { ok: notFailed(result?.text), reason: '工具返回拾取结果' };
+            const text = String(result?.text || '');
+            // "附近没有掉落物" means nothing to pick up, not a failure.
+            return { ok: notFailed(text) || /没有掉落物|附近没有/.test(text), reason: text.slice(0, 80) || '工具返回拾取结果' };
         },
     },
     toss: {
