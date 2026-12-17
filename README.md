@@ -1,5 +1,11 @@
 # mc-dual-brain-bot
 
+> **2026-12-17：新增 `next/brain-v7/` —— 已在百度云真实 DaFeiYu 上生产验证的 Body/Brain 任务内核。**
+> 它把“聊天 → 任务 → 类型化技能 → 世界状态校验 → checkpoint”做成可恢复运行时；聊天模型有
+> `start_task/stop_task/get_status` 工具，不再出现“只有嘴没有手”。见
+> [架构说明](docs/ARCHITECTURE-V7.md) 与 [审计报告](docs/ARCHITECTURE-AUDIT-2026-12-17.md)。
+> 下方的旧模块是 v2–v4 的公开版本，保留作历史参考；其 Quick Start 需要按 v7 文档重新核对。
+
 Minecraft-native **Acting-While-Thinking (边做边想)** dual-system AI companion modules built for [Mindcraft](https://github.com/mindcraft-bots/mindcraft) & [Mineflayer](https://github.com/PrismarineJS/mineflayer).
 
 ## Why This Architecture?
