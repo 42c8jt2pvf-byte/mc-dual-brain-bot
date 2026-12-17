@@ -214,12 +214,14 @@ export class PriorityScheduler {
     status() {
         const now = Date.now();
         const state = this.body?.lastState;
+        const owner = String(this.runner?.task?.owner || '');
+        const activeJobId = owner.startsWith('schedule:') ? owner.slice('schedule:'.length) : this.activeJobId;
         return {
             playerActive: this.playerActive,
             playerGoal: this.playerGoalText,
             lastPlayerGoal: this.lastPlayerGoal,
             pausedByPlayer: this.pausedByPlayer,
-            activeJobId: this.activeJobId,
+            activeJobId,
             jobs: this.jobs
                 .map(j => {
                     const due = !j.nextDue || Number(j.nextDue) <= now;
@@ -231,7 +233,7 @@ export class PriorityScheduler {
                         lastAt: j.lastAt || '',
                         nextDueSec: j.nextDue ? Math.max(0, Math.round((Number(j.nextDue) - now) / 1000)) : 0,
                         state: j.enabled === false ? 'disabled'
-                            : this.activeJobId === j.id ? 'running'
+                            : activeJobId === j.id ? 'running'
                                 : due ? (ready ? 'due' : 'blocked') : 'waiting',
                     };
                 })
