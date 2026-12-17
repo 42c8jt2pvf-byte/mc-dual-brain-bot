@@ -111,6 +111,7 @@ export class TaskRunner {
             plannerCalls: 0,
             planHadOk: false,
             noProgressPlans: 0,
+            failStreak: 0,
             steps: 0,
             autoComplete: false,
         };
@@ -161,15 +162,20 @@ export class TaskRunner {
                 this.stats.steps++;
                 if (result.ok) this.stats.ok++;
                 else this.stats.failed++;
-                if (result.ok) task.planHadOk = true;
+                if (result.ok) {
+                    task.planHadOk = true;
+                    task.failStreak = 0;
+                } else {
+                    task.failStreak = (task.failStreak || 0) + 1;
+                }
+                if ((task.failStreak || 0) >= 6) {
+                    await this.fail(task, `连续 ${task.failStreak} 个步骤失败（最后一次：${String(result.reason || '未知原因').slice(0, 120)}）`);
+                    break;
+                }
                 if (this.paused) continue;
                 if (!result.ok) {
                     const repaired = await this.repair(task, result, gen);
                     if (!repaired) break;
-                }
-                if ((task.steps || 0) >= 80) {
-                    await this.fail(task, '任务步数超过 80，停止以避免死循环。');
-                    break;
                 }
             }
         } catch (err) {
@@ -198,10 +204,9 @@ export class TaskRunner {
             await this.fail(task, `连续 3 轮计划没有成功步骤（最后一次：${String(lastReason).slice(0, 120)}）`);
             return false;
         }
-        if (task.plannerCalls >= 40) {
-            await this.fail(task, `规划次数超过上限（${task.plannerCalls} 次），停止任务。`);
-            return false;
-        }
+        // No planner-call ceiling: a productive long task may need many plans.
+        // The only stop condition is the no-progress guard above (three
+        // consecutive plans with zero successful steps) or an actual failure.
         task.plannerCalls++;
         this.stats.plannerCalls++;
         const state = await this.body.getState({ fresh: true });
@@ -250,10 +255,8 @@ export class TaskRunner {
 
     async repair(task, failure, gen) {
         if (this.generation !== gen || this.task !== task) return false;
-        if (task.repairs >= 2) {
-            await this.fail(task, `连续失败且修复 2 次无效：${failure.reason || '未知原因'}`);
-            return false;
-        }
+        // No fixed repair ceiling. Repeated plans with zero successful steps are
+        // caught by the no-progress guard in expand().
         task.repairs++;
         this.stats.replans++;
         this.log(`[task] repair #${task.repairs}: ${failure.reason}`);
@@ -273,12 +276,15 @@ export class TaskRunner {
         }
         // A successful read-only step to the same place must not be repeated; it burns
         // planner calls and makes the bot look like it is only moving/talking.
-        const lastStep = task.history?.slice(-1)[0];
+        // Check the last few steps, not only the immediately previous one: a
+        // failed repair can otherwise re-run the same successful goto forever.
+        const recent = task.history?.slice(-6) || [];
         const readOnlyRepeat = ['goto', 'goto_player', 'terrain', 'scan', 'sleep', 'till_sow'].includes(step.skill)
             || (step.skill === 'chest' && step.args?.action === 'list');
-        if (lastStep?.ok && readOnlyRepeat
-            && JSON.stringify(lastStep.args || {}) === JSON.stringify(step.args || {})) {
-            const lastPos = String(lastStep.after?.pos || '').split(',').map(Number);
+        const sig = (h) => `${h.skill}:${JSON.stringify(h.args || {})}`;
+        const same = readOnlyRepeat && recent.find(h => h.ok && sig(h) === sig(step));
+        if (same) {
+            const lastPos = String(same.after?.pos || '').split(',').map(Number);
             const target = { x: Number(step.args?.x), y: Number(step.args?.y), z: Number(step.args?.z) };
             const alreadyThere = lastPos.length === 3 && lastPos.every(Number.isFinite)
                 && distance({ x: lastPos[0], y: lastPos[1], z: lastPos[2] }, target) <= Number(step.args?.range || 2) + 3;
