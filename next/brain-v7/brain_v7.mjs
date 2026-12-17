@@ -249,11 +249,40 @@ const DIALOGUE_TOOLS = [
             },
         },
     },
+    {
+        type: 'function',
+        function: {
+            name: 'write_plugin',
+            description: '玩家要求一个现有工具/插件做不到的新能力，或你反复失败需要新插件时调用。会派无头 Claude Code 写纯生存插件并热加载。',
+            parameters: {
+                type: 'object',
+                properties: {
+                    plugin_name: { type: 'string', description: '小写英文/下划线，如 auto_fish' },
+                    requirement: { type: 'string', description: '具体行为、参数、成功标准；禁止作弊/斜杠命令' },
+                },
+                required: ['plugin_name', 'requirement'],
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'fix_self',
+            description: '连续多次失败、现有任务逻辑明显卡死时调用，让无头 Claude Code 审计并最小修复 body/插件（有回滚与语法门禁）。',
+            parameters: {
+                type: 'object',
+                properties: { symptom: { type: 'string', description: '具体症状与复现步骤' } },
+                required: ['symptom'],
+            },
+        },
+    },
 ];
 
 function looksLikeAction(message) {
     const m = String(message || '').trim();
     if (!m) return false;
+    // Another bot's acknowledgement is not a command: "收到，我这边没在跑任务。" 
+    if (/^(收到|好的|好嘞|知道了|明白|没问题|嗯|哦|哈哈)[，,。！! ]/.test(m)) return false;
     if (/[？?]\s*$|吗\s*$|呢\s*$/.test(m)) return false;
     if (/^(别|不要|停|取消|不用|算了)/.test(m)) return false;
     // Comments/observations are not commands: "挖矿还是如此硬核" must stay chat.
@@ -322,7 +351,7 @@ class Dialogue {
             task: status.task,
             lastStep: status.lastStep,
             skillHint: (s) => SKILL_HINT[s] || '干活',
-        }));
+        }), 60);
     }
 
     async reply(sender, message, state, { fromBridge = false } = {}) {
@@ -355,7 +384,8 @@ class Dialogue {
         if (intent.urgent && !looksLikeAction(msg)) {
             return { text: '在，马上。', action: 'chat' };
         }
-        if (/(过来|来我|来这|跟我)/.test(msg)) {
+        // "好，我过来。" is someone else's plan, not an order to us.
+        if (/(过来|来我|来这|跟我)/.test(msg) && !/(我|俺)(就|先|马上|这就)?(过去|过来)/.test(msg)) {
             if (fromBridge) return { text: 'QQ 里够不着，游戏里叫我。', action: 'none' };
             await this.onGoal?.(`走到玩家 ${sender} 身边`, sender);
             return { text: '好，我过来。', action: 'goal' };
@@ -400,6 +430,7 @@ class Dialogue {
             '玩家说“我要附魔台/帮我做个箱子/给我弄把铁镐/先把手头的矿挖完”这类具体 MC 请求，就是明确任务，必须调用 start_task，不要只回“嗯，我在”。',
             '玩家说“先做手头的 X/继续 X”时，start_task 的 goal 直接写“继续X”，不要改去做别的事；不确定就调 get_status 看当前任务。',
             '玩家纠正你的做法（例如“不要隔空挖”“挖完捡起来”“说话短点”）时，必须调用 remember_rule 记下来，并立刻按新规矩做。',
+            '玩家让你写新插件/修自己，或现有技能反复失败且确实缺能力时，用 write_plugin/fix_self；派发后只能说“在写了”，插件没出现在列表前不许说能用。',
             '不要回答“我没有手/我发不出去/我做不到”。玩家明确说停/取消时才调用 stop_task。',
             '说话像游戏公屏里的老玩家：简体中文，一句话，最多30个字；不复述任务目标，不列清单，不说 AI 腔。',
             '只能说事实：上一步失败就说失败，任务在跑就说在跑；没看到成功结果，绝不许说“放好了/挖到了/存好了”。',
@@ -443,6 +474,20 @@ class Dialogue {
                 if (call.function.name === 'remember_rule' && args.rule) {
                     memory.remember({ category: 'rule', content: String(args.rule).slice(0, 160), player: sender, importance: 9 });
                     return { text: '记住了。', action: 'rule' };
+                }
+                if (call.function.name === 'write_plugin' && args.plugin_name && args.requirement) {
+                    const pluginName = String(args.plugin_name).toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 32);
+                    const res = await body.call('forge_plugin', {
+                        plugin_name: pluginName,
+                        requirement: String(args.requirement).slice(0, 500),
+                    }, { timeoutMs: 20000 });
+                    trace('self.forge', { pluginName, requirement: String(args.requirement).slice(0, 200), result: String(res.text || '').slice(0, 160) });
+                    return { text: /已派发/.test(String(res.text || '')) ? '好，我写个插件，写完告诉你。' : '插件没派出去。', action: 'plugin' };
+                }
+                if (call.function.name === 'fix_self' && args.symptom) {
+                    const res = await body.call('request_claude_fix', { symptom: String(args.symptom).slice(0, 300) }, { timeoutMs: 20000 });
+                    trace('self.fix', { symptom: String(args.symptom).slice(0, 200), result: String(res.text || '').slice(0, 160) });
+                    return { text: /已异步派发/.test(String(res.text || '')) ? '好，我让无头 Claude 查一下。' : '排障没派出去。', action: 'fix' };
                 }
             }
             let text = String(msg?.content || '').trim();
@@ -682,6 +727,13 @@ const dialogue = new Dialogue({
     onStatus: () => ({ task: runner.status, lastStep: runner.lastStep, memory: memory.getStats() }),
 });
 
+async function chatState() {
+    // Safety refreshes state every 1.2s; reuse it for status/urgent questions so
+    // "在干嘛/马上" answers immediately instead of waiting for a fresh round trip.
+    if (body.lastState && Date.now() - body.lastStateAt < 5000) return body.lastState;
+    return body.getState({ fresh: true });
+}
+
 async function handleChat(sender, message, { fromBridge = false } = {}) {
     const name = String(sender || '').trim();
     const msg = String(message || '').trim();
@@ -691,7 +743,7 @@ async function handleChat(sender, message, { fromBridge = false } = {}) {
     // Urgent commands do not wait behind another player's LLM turn. Dialogue
     // still routes them through the deterministic urgent branch.
     if (intent.urgent) {
-        const state = await body.getState({ fresh: true });
+        const state = await chatState();
         if (!state?.connected) return ['（大肥鱼当前还没连上 MC 服务器）'];
         const out = await dialogue.reply(name, msg, state, { fromBridge });
         if (!out.text) return [];
@@ -707,7 +759,7 @@ async function handleChat(sender, message, { fromBridge = false } = {}) {
     }
     chatBusy = true;
     try {
-        const state = await body.getState({ fresh: true });
+        const state = await chatState();
         if (!state?.connected) return ['（大肥鱼当前还没连上 MC 服务器）'];
         const out = await dialogue.reply(name, msg, state, { fromBridge });
         if (!out.text) return [];

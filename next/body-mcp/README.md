@@ -43,6 +43,22 @@ EnvironmentFile=/etc/mc-body-writer.env
 
 对应 drop-in 见 `../brain-v7/deploy/40-writer-token.conf`。
 
+## 自修改 / 写插件（已按 owner 明确授权开启）
+
+生产 unit 已加载 `deploy/50-self-modify.conf`：`ALLOW_SELF_MODIFY=1`。
+这放开两个工具：
+
+- `forge_plugin(plugin_name, requirement)`：派无头 Claude Code 在
+  `/opt/mc/mindcraft/plugins/library/` 写一个纯生存插件，`node --check` 后热加载。
+- `request_claude_fix(symptom)`：派 `mc_watchdog.py --manual-fix` 审计并最小修复
+  body/插件；有备份、语法门禁、15 分钟冷却，失败会回滚。
+
+`DISABLE_CEREBELLUM` 仍保持 `1`：小脑不是权限问题，它是第二个写入者，会和大脑抢身体。
+
+回滚：删掉 drop-in，`daemon-reload` 后重启 body；插件库备份在 `/opt/mc/backups/`。
+2026-12-17 实测：无头 Claude 在约 3 分钟内写出并热加载 `self_test_probe`，
+`use_plugin` 返回“自检通过：self-test plugin ok”。
+
 ## 关键工具语义
 
 - `go_to_surface`：沿当前水柱上浮到露天位置；不会再假装“到地表”。
