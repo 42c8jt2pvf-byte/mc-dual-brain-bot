@@ -99,6 +99,20 @@ const COLLECT_ITEM = {
     gravel: 'gravel',
 };
 
+const SMELT_RESULT = {
+    raw_iron: 'iron_ingot', raw_gold: 'gold_ingot', raw_copper: 'copper_ingot',
+    beef: 'cooked_beef', porkchop: 'cooked_porkchop', chicken: 'cooked_chicken', mutton: 'cooked_mutton',
+    cod: 'cooked_cod', salmon: 'cooked_salmon', potato: 'baked_potato', sand: 'glass',
+    cobblestone: 'stone', clay_ball: 'brick', kelp: 'dried_kelp',
+    oak_log: 'charcoal', birch_log: 'charcoal', spruce_log: 'charcoal', jungle_log: 'charcoal', acacia_log: 'charcoal', dark_oak_log: 'charcoal',
+};
+
+const SMELT_OUTPUTS = new Set([
+    'iron_ingot', 'gold_ingot', 'copper_ingot', 'netherite_scrap', 'charcoal', 'glass', 'brick',
+    'cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton', 'cooked_cod', 'cooked_salmon',
+    'baked_potato', 'dried_kelp',
+]);
+
 function inventoryDelta(before, after, item) {
     if (!item) return itemCountTotal(after) - itemCountTotal(before);
     return inventoryCount(after, item) - inventoryCount(before, item);
@@ -107,7 +121,7 @@ function inventoryDelta(before, after, item) {
 export const SKILLS = {
     goto: {
         tool: 'go_to_position',
-        description: '走到指定坐标附近。',
+        description: '走到指定坐标附近；长距离会自动分多段走，不会一次 25 秒超时就放弃。',
         schema: {
             type: 'object',
             properties: {
@@ -116,6 +130,24 @@ export const SKILLS = {
             },
             required: ['x', 'y', 'z'],
             additionalProperties: false,
+        },
+        async run(ctx, args, { signal } = {}) {
+            const target = { x: Number(args.x), y: Number(args.y), z: Number(args.z) };
+            const range = Number(args.range || 2) + 2;
+            let last = null, stall = 0, text = '';
+            for (let i = 0; i < 14; i++) {
+                if (signal?.aborted) throw new Error('aborted');
+                const res = await ctx.bus.run('go_to_position', args, { priority: 50, timeoutMs: 30000, signal });
+                text = String(res.text || '');
+                const st = await ctx.body.getState({ fresh: true });
+                const now = pos(st);
+                const d = distance(now, target);
+                if (d <= range) return { text: `已到达目标附近（${i + 1} 段，剩余 ${d.toFixed(1)} 格）` };
+                if (last && distance(last, now) < 3) stall++; else stall = 0;
+                last = now;
+                if (stall >= 2) return { text: `多段寻路卡住：${text.slice(0, 120)}` };
+            }
+            return { text: `多段寻路后仍未到达：${text.slice(0, 120)}` };
         },
         verify(before, after, args) {
             const d = distance(pos(after), { x: args.x, y: args.y, z: args.z });
@@ -392,20 +424,55 @@ export const SKILLS = {
         },
     },
     smelt: {
-        tool: 'smelt_item',
-        description: '用熔炉烧炼/烹饪物品。',
+        description: '烧炼/烹饪：放入原料后等待并自动取成品；会自动沿用炉内燃料，满槽会给出明确原因。',
         schema: {
             type: 'object',
             properties: {
-                item_name: { type: 'string' },
+                item_name: { type: 'string', description: '原料，例如 raw_iron / beef / sand' },
                 count: { type: 'integer', minimum: 1, maximum: 32 },
                 fuel_name: { type: 'string' },
             },
             required: ['item_name'],
             additionalProperties: false,
         },
+        precheck(args, state) {
+            const item = String(args.item_name || '').trim();
+            if (!item) return '缺少 item_name';
+            if (SMELT_OUTPUTS.has(item)) return `item_name 要填原料（如 raw_iron/beef），不是成品 ${item}`;
+            if (state && inventoryCount(state, item) <= 0) return `背包里没有原料 ${item}；先 collect 或从箱子取`;
+            return null;
+        },
+        async run(ctx, args, { signal } = {}) {
+            const before = await ctx.body.getState({ fresh: true });
+            const res = await ctx.bus.run('smelt_item', args, { priority: 50, timeoutMs: 60000, signal });
+            const first = String(res.text || '');
+            if (/失败|异常|destination full|没有|未找到|禁止|无法|取不出/i.test(first)) return { text: first };
+            const outItem = SMELT_RESULT[args.item_name] || '';
+            if (!outItem) return { text: first };
+            for (let i = 0; i < 12; i++) {
+                await new Promise(r => setTimeout(r, 3000));
+                if (signal?.aborted) throw new Error('aborted');
+                try { await ctx.bus.run('clear_furnace', {}, { priority: 50, timeoutMs: 30000, signal }); } catch {}
+                const now = await ctx.body.getState({ fresh: true });
+                const delta = inventoryCount(now, outItem) - inventoryCount(before, outItem);
+                if (delta > 0) return { text: `${first} 已取出 ${outItem}（背包 ${inventoryCount(now, outItem)} 个）` };
+            }
+            return { text: `${first} 36 秒内未看到 ${outItem} 产出，可能燃料/槽位/熔炉位置有问题` };
+        },
+        verify(before, after, args) {
+            const outItem = SMELT_RESULT[args.item_name] || '';
+            if (!outItem) return { ok: true, reason: 'smelt 已执行（未映射产出物）' };
+            const delta = inventoryCount(after, outItem) - inventoryCount(before, outItem);
+            return { ok: delta > 0, reason: `${outItem} 背包变化 ${delta >= 0 ? '+' : ''}${delta}` };
+        },
+    },
+    clear_furnace: {
+        tool: 'clear_furnace',
+        description: '走到最近熔炉并取走烧好的成品；smelt 返回 destination full 时先调用。',
+        schema: { type: 'object', properties: {}, additionalProperties: false },
         verify(before, after, args, result) {
-            return { ok: notFailed(result?.text), reason: '工具返回烧炼结果' };
+            const text = String(result?.text || '');
+            return { ok: notFailed(text), reason: text.slice(0, 160) || '熔炉没有返回内容' };
         },
     },
     pickup: {

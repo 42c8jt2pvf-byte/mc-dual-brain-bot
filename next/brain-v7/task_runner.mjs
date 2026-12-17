@@ -242,10 +242,6 @@ export class TaskRunner {
         if (errors.length) {
             return { ...base, ok: false, reason: `参数无效：${errors.join('; ')}`, ms: 0 };
         }
-        if (typeof skill.precheck === 'function') {
-            const pre = skill.precheck(step.args || {});
-            if (pre) return { ...base, ok: false, reason: `前置条件不满足：${pre}`, ms: 0 };
-        }
         // A successful read-only step to the same place must not be repeated; it burns
         // planner calls and makes the bot look like it is only moving/talking.
         const lastStep = task.history?.slice(-1)[0];
@@ -269,6 +265,10 @@ export class TaskRunner {
             try {
                 const before = await this.body.getState({ fresh: true });
                 if (this.generation !== gen || this.task !== task) return { ...base, ok: false, superseded: true, reason: 'task replaced', ms: 0 };
+                if (typeof skill.precheck === 'function') {
+                    const pre = skill.precheck(step.args || {}, before);
+                    if (pre) return { ...base, ok: false, reason: `前置条件不满足：${pre}`, ms: Date.now() - started };
+                }
                 const controller = new AbortController();
                 this.abort = controller;
                 this.abortTaskId = task.id;
@@ -325,6 +325,7 @@ export class TaskRunner {
         if (!this.task || this.task.status !== 'running') return;
         this.paused = true;
         this.pauseReason = reason;
+        this.generation++;
         this.task.status = 'paused';
         this.save();
         this.trace('task.pause', { id: this.task.id, reason });
@@ -336,6 +337,8 @@ export class TaskRunner {
         if (!this.task || !['paused', 'blocked'].includes(this.task.status)) return;
         this.paused = false;
         this.pauseReason = '';
+        this.generation++;
+        this.loopGen = -1;
         this.task.status = 'running';
         this.save();
         this.trace('task.resume', { id: this.task.id, reason });

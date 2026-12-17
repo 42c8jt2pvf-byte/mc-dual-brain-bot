@@ -141,8 +141,9 @@ class Planner {
             '4) 存/取物用 store（一次存多种，如 {"wheat_seeds":64,"wheat":64}）或 chest deposit；它们会自动走箱子并在 destination full 时换下一个箱子。已有目标 3 格内时绝不能再 goto；也不要先 chest list 查看，直接 deposit。',
             '5) 需要空地/农田/建筑前先 terrain 看俯视图；需要材料先 collect/craft；不要刷物品。',
             '6) 一次给 2~4 步连贯动作（除非只剩收尾）；同一技能+同一参数不要连续重复，重复会被运行时判失败。',
-            '7) 严禁作弊、斜杠命令、RCON、/fill、/setblock、/give；只能靠背包和真实方块。',
-            '8) 目标完成时 done=true；未完成就给出下一小段可验证步骤。失败会带着真实原因让你重规划。',
+            '7) 烧炼的 item_name 必须是原料（raw_iron/beef），不是成品（iron_ingot）；先确认背包有原料。smelt 返回 destination full 表示熔炉槽满：先 clear_furnace 或换熔炉，不要重复 smelt。',
+            '8) 严禁作弊、斜杠命令、RCON、/fill、/setblock、/give；只能靠背包和真实方块。',
+            '9) 目标完成时 done=true；未完成就给出下一小段可验证步骤。失败会带着真实原因让你重规划。',
             plannerCatalog(),
         ].join('\n');
         const user = [
@@ -151,7 +152,7 @@ class Planner {
             `当前状态：${stateForPrompt(ctx.state)}`,
             ctx.memory ? `记忆：${String(ctx.memory).slice(0, 1200)}` : '',
             ctx.note ? `注意：${ctx.note}` : '',
-            (ctx.history || []).length ? '已执行步骤（含参数，勿重复）：' + ctx.history.map(h => `- ${h.skill}(${JSON.stringify(h.args || {})}) ok=${h.ok} ${String(h.reason || '').slice(0, 120)}`).join(' | ') : '',
+            (ctx.history || []).length ? '已执行步骤（含参数，勿重复）：' + ctx.history.map(h => `- ${h.skill}(${JSON.stringify(h.args || {})}) ok=${h.ok} ${String(h.reason || '').slice(0, 120)} | 结果:${String(h.result || '').slice(0, 140)}`).join(' | ') : '',
             '请提交下一步计划。',
         ].filter(Boolean).join('\n');
         try {
@@ -235,7 +236,10 @@ function looksLikeAction(message) {
     if (!m) return false;
     if (/[？?]\s*$|吗\s*$|呢\s*$/.test(m)) return false;
     if (/^(别|不要|停|取消|不用|算了)/.test(m)) return false;
-    return /(帮我|去把|去帮|把.+?(存|丢|扔|放|拿|挖|砍|采|收|种|建|造|修|打|搬)|存一下|清背包|整理|开箱|丢|扔|挖|砍|采|收|种|建|造|修|睡|过来|跟着)/.test(m);
+    // Comments/observations are not commands: "挖矿还是如此硬核" must stay chat.
+    if (/(还是|如此|真的|太|好|哈哈|硬核|累|难|不错|厉害|牛|舒服|爽)/.test(m)) return false;
+    if (/^(去|帮我|给我|把|先|快|麻烦|开始|继续|能不能|可以|存一下|存下|清背包|整理|开箱|丢|扔|拿|放|种|收|建|造|修|睡|过来|跟着)/.test(m)) return true;
+    return /(帮我|给我|去把|去帮|先去|快把|麻烦).{0,10}(挖|砍|采|收|种|建|造|修|存|丢|扔|开箱|拿|放|打|睡|过来|跟着)/.test(m);
 }
 
 class Dialogue {
@@ -279,13 +283,17 @@ class Dialogue {
             await this.onGoal?.(`走到玩家 ${sender} 身边`, sender);
             return { text: '好，我过来。', action: 'goal' };
         }
+        const status = this.onStatus?.() || {};
+        const busy = Boolean(status.task && status.task.status !== 'idle');
+        const explicitReplace = /(改成|换成|先做|先别|取消|停止|别做|改目标|目标[:：]|过来|停下)/.test(msg);
+        const allowStart = !busy || explicitReplace;
         if (this.busy) {
             if (this.queue.length >= 4) return { text: '', action: 'none' };
             return new Promise(resolve => this.queue.push({ sender, msg, fromBridge, state, resolve }));
         }
         this.busy = true;
         try {
-            return await this.llmReply(sender, msg, state);
+            return await this.llmReply(sender, msg, state, { allowStart, busy, status });
         } finally {
             this.busy = false;
             const next = this.queue.shift();
@@ -296,27 +304,28 @@ class Dialogue {
         }
     }
 
-    async llmReply(sender, message, state) {
-        const status = this.onStatus?.() || {};
-        const taskLine = status.task && status.task.status !== 'idle'
-            ? `当前任务：${String(status.task.goal || '').slice(0, 80)}（${status.task.status}）`
+    async llmReply(sender, message, state, { allowStart = true, busy = false, status = null } = {}) {
+        const statusObj = status || this.onStatus?.() || {};
+        const taskLine = statusObj.task && statusObj.task.status !== 'idle'
+            ? `当前任务：${String(statusObj.task.goal || '').slice(0, 80)}（${statusObj.task.status}）`
             : '当前没有任务。';
         const recent = memory.getRecentDialogues(6).map(d => `${d.player}: ${d.player_msg} -> ${d.bot_reply}`).join('\n');
         const system = [
             '你是 Minecraft 玩家 DaFeiYu（大肥鱼），有完整的身体和工具（通过 MCP body 执行）。',
             '你能开箱子、存/取物、丢东西、采集、合成、放置、战斗、睡觉、走路。',
-            '玩家让你做事时，必须调用 start_task，把目标写成一句可执行的中文；不要回答“我没有手/我发不出去/我做不到”。',
-            '玩家只是闲聊时，不要调用工具，正常回 1~2 句。玩家明确说停/取消时才调用 stop_task。',
+            '只有玩家明确要求你去做一件事时，才调用 start_task；评价、感慨、陈述（例如“挖矿还是如此硬核”）不要调用工具，正常聊天。',
+            '不要回答“我没有手/我发不出去/我做不到”。玩家明确说停/取消时才调用 stop_task。',
             '像普通群友/老玩家，简体中文，短；不说 AI 腔，不发进度条，不列清单。',
             `当前状态：${compactState(state)}`,
             taskLine,
+            busy ? '当前已有任务：玩家没有明确说“改成/先做/取消/停止”时，不要调用 start_task；先正常聊天。' : '',
             recent ? `最近对话：\n${recent}` : '',
         ].filter(Boolean).join('\n');
         try {
             const completion = await openai.chat.completions.create({
                 model: CFG.model,
                 messages: [{ role: 'system', content: system }, { role: 'user', content: `${sender} 说：${message}` }],
-                tools: DIALOGUE_TOOLS,
+                tools: allowStart ? DIALOGUE_TOOLS : DIALOGUE_TOOLS.filter(t => t.function.name !== 'start_task'),
                 tool_choice: 'auto',
                 max_tokens: 300,
                 temperature: 0.6,
@@ -328,6 +337,10 @@ class Dialogue {
                 let args = {};
                 try { args = JSON.parse(call.function.arguments || '{}'); } catch {}
                 if (call.function.name === 'start_task' && args.goal) {
+                    if (!allowStart) {
+                        const cur = String(statusObj.task?.goal || '当前任务').slice(0, 80);
+                        return { text: `当前正在做${cur}。要换目标请说“改成…”。`, action: 'none' };
+                    }
                     const goal = String(args.goal).trim().slice(0, 300);
                     await this.onGoal?.(goal, sender);
                     return { text: `好，我去${goal}。`, action: 'goal' };
@@ -343,15 +356,19 @@ class Dialogue {
             let text = String(msg?.content || '').trim();
             if (text.includes('</think>')) text = text.split('</think>').pop().trim();
             text = text.replace(/```[\s\S]*?```/g, '').replace(/<[^>]{0,120}>/g, '').replace(/\s+/g, ' ').trim();
-            if (looksLikeAction(message)) {
+            if (allowStart && looksLikeAction(message)) {
                 await this.onGoal?.(message, sender);
                 return { text: `好，我去${message}。`, action: 'goal' };
+            }
+            if (!allowStart && looksLikeAction(message)) {
+                const cur = String(statusObj.task?.goal || '当前任务').slice(0, 80);
+                return { text: `当前正在做${cur}。要换目标请说“改成…”。`, action: 'none' };
             }
             if (!text || /调用失败|context length|brain disconnected/i.test(text)) text = '嗯，我在。';
             return { text: text.slice(0, 160), action: 'chat' };
         } catch (err) {
             log(`[dialogue] error: ${err?.message || err}`);
-            if (looksLikeAction(message)) {
+            if (allowStart && looksLikeAction(message)) {
                 await this.onGoal?.(message, sender).catch(() => {});
                 return { text: `好，我去${message}。`, action: 'goal' };
             }
@@ -365,8 +382,9 @@ class Dialogue {
 class SafetyMonitor {
     constructor() {
         this.timer = null;
-        this.last = { eat: 0, surface: 0, flee: 0, attack: 0 };
+        this.last = { eat: 0, surface: 0, flee: 0, attack: 0, defend: 0 };
         this.dead = false;
+        this.deadSince = 0;
         this.safetyBusy = false;
         this.lastHazard = '';
         this.eatBlockedUntil = 0;
@@ -384,6 +402,7 @@ class SafetyMonitor {
 
     onDeath() {
         this.dead = true;
+        this.deadSince = Date.now();
         runner.pause('death');
         trace('safety.death', {});
         log('[safety] death detected; task paused');
@@ -400,10 +419,20 @@ class SafetyMonitor {
     }
 
     async tick() {
-        if (this.dead || this.safetyBusy) return;
+        if (this.safetyBusy) return;
         let state;
         try { state = await body.getState({ fresh: true }); } catch { return; }
         if (!state?.connected) return;
+        if (this.dead) {
+            if (Number(state.health || 0) > 0 && Date.now() - this.deadSince > 5000) {
+                this.dead = false;
+                trace('safety.auto_respawn', {});
+                log('[safety] stale death flag cleared by live state');
+                if (runner.task?.status === 'paused' && runner.pauseReason === 'death') runner.resume('auto respawn');
+            } else {
+                return;
+            }
+        }
         const hp = Number(state.health || 20);
         const food = Number(state.food || 20);
         const oxygen = Number(state.env?.oxygen || 20);
@@ -415,10 +444,12 @@ class SafetyMonitor {
         const underAttack = Boolean(attacker) && hostile && hostile.dist <= 12;
         const canSurface = inWater && oxygen < 14 && now - this.last.surface > 10000;
         const canFlee = (underAttack || (hostile && hostile.dist <= 8)) && (hp <= 16 || food <= 6) && now - this.last.flee > 10000;
+        const canDefend = hostile && hostile.dist <= 4 && hostile.name !== 'creeper' && hp >= 8 && now - this.last.defend > 15000;
         const canEat = food < 20 && now > this.eatBlockedUntil && (food <= 6 || hp <= 10) && now - this.last.eat > 8000;
 
         let hazard = '';
         if (canSurface) hazard = 'surface';
+        else if (canDefend && hp >= 10) hazard = 'defend';
         else if (canFlee && hp <= 12) hazard = 'flee';
         else if (canEat) hazard = 'eat';
         else if (canFlee) hazard = 'flee';
@@ -457,6 +488,11 @@ class SafetyMonitor {
                 this.last.flee = Date.now();
                 const res = await bus.run('move_away', { distance: 14 }, { priority: 100, timeoutMs: 30000 });
                 log(`[safety] flee: ${String(res.text || '').slice(0, 100)}`);
+                trace('safety.act', { kind, result: String(res.text || '').slice(0, 200) });
+            } else if (kind === 'defend') {
+                this.last.defend = Date.now();
+                const res = await bus.run('defend_self', { range: 9 }, { priority: 100, timeoutMs: 30000 });
+                log(`[safety] defend: ${String(res.text || '').slice(0, 100)}`);
                 trace('safety.act', { kind, result: String(res.text || '').slice(0, 200) });
             }
         } catch (err) {
