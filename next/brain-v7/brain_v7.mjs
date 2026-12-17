@@ -20,6 +20,7 @@ import { McMemoryStore } from './mc_memory_store.mjs';
 import { classifyChat, stripUrgency, statusLine, whyLine, correctiveRule } from './chat_control.mjs';
 import { parsePluginList, rankPlugins, pluginPrompt, PluginStats } from './plugin_router.mjs';
 import { PriorityScheduler } from './scheduler.mjs';
+import { SurvivalCampaign } from './survival_campaign.mjs';
 
 const CFG = {
     bodyUrl: process.env.BODY_MCP_URL || 'http://127.0.0.1:38765',
@@ -33,6 +34,9 @@ const CFG = {
     username: process.env.MC_USERNAME || 'DaFeiYu',
     autoResume: process.env.AUTO_RESUME !== '0',
     scheduleEnabled: process.env.BRAIN_SCHEDULE !== '0',
+    // Off unless explicitly enabled on a test/private server. The campaign
+    // starts autonomous survival goals in the background.
+    survivalCampaign: process.env.SURVIVAL_CAMPAIGN === '1',
 };
 
 const IGNORED_SENDERS = new Set(['ViaVersion', 'CoreProtect', 'Essentials', 'LuckPerms', 'MiniMOTD', 'SkinsRestorer', 'Server', 'Console', CFG.username]);
@@ -705,12 +709,15 @@ const chatQueue = [];
 let lastChatReply = '';
 
 let scheduler;
+const campaign = CFG.survivalCampaign
+    ? new SurvivalCampaign({ stateDir: CFG.stateDir, log, trace })
+    : null;
 const runner = new TaskRunner({
     body, bus, planner, memory, trace,
     stateDir: CFG.stateDir,
     log,
     onPluginResult: (name, ok, reason) => pluginStats.record(name, ok, reason),
-    onTaskEnd: (info) => scheduler?.onTaskEnd(info),
+    onTaskEnd: (info) => { scheduler?.onTaskEnd(info); campaign?.onTaskEnd(info); },
     onNotify: async (text) => {
         const state = await body.getState().catch(() => null);
         if (state?.onlineHumans?.length) {
@@ -737,6 +744,35 @@ const dialogue = new Dialogue({
 });
 
 scheduler = new PriorityScheduler({ runner, body, trace, log, stateDir: CFG.stateDir });
+
+let campaignTimer = null;
+
+/**
+ * Background campaign tick. It only starts a goal when the body is idle and no
+ * player task or due chore is waiting. TaskRunner does the 1-5 step planning;
+ * the campaign supplies the long-horizon milestone and persists its cursor.
+ */
+async function campaignTick() {
+    if (!campaign || !CFG.survivalCampaign) return;
+    if (runner.busy || scheduler.playerActive || scheduler.pausedByPlayer || scheduler.starting) return;
+    const state = body.lastState || await body.getState({ fresh: true }).catch(() => null);
+    if (!state?.connected) return;
+    // Let the deterministic chore table (eat/store/torch) win.
+    if (scheduler.pick(state)) return;
+    const goal = campaign.nextGoal(state);
+    if (!goal) return;
+    trace('campaign.goal', { id: goal.id, goal: goal.goal.slice(0, 160) });
+    log(`[campaign] start ${goal.id}: ${goal.goal.slice(0, 80)}`);
+    await runner.start(goal.goal, `campaign:${goal.id}`);
+}
+
+function startCampaignLoop() {
+    if (!campaign || campaignTimer) return;
+    campaignTimer = setInterval(() => {
+        campaignTick().catch(err => log(`[campaign] tick: ${err?.message || err}`));
+    }, 10000);
+    campaignTimer.unref?.();
+}
 
 async function chatState() {
     // Safety refreshes state every 1.2s; reuse it for status/urgent questions so
@@ -823,6 +859,7 @@ const server = http.createServer(async (req, res) => {
                 task: runner.status,
                 safety: { dead: safety.dead, lastHazard: safety.lastHazard },
                 schedule: scheduler.status(),
+                campaign: campaign?.status(body.lastState || null) || null,
                 model: CFG.model,
                 lastChatReply,
                 memory: memory.getStats(),
@@ -839,6 +876,7 @@ const server = http.createServer(async (req, res) => {
                 task: runner.status,
                 safety: { dead: safety.dead, lastHazard: safety.lastHazard },
                 schedule: scheduler.status(),
+                campaign: campaign?.status(state || body.lastState || null) || null,
                 planner: planner.lastPlan,
                 state: state || {},
                 memory: memory.getStats(),
@@ -847,6 +885,13 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === 'GET' && url.pathname === '/schedule') {
             return send(200, { ok: true, ...scheduler.status() });
+        }
+        if (req.method === 'GET' && url.pathname === '/campaign') {
+            return send(200, {
+                ok: true,
+                enabled: Boolean(campaign),
+                ...(campaign ? campaign.status(body.lastState || null) : {}),
+            });
         }
         if (req.method === 'GET' && url.pathname === '/trace') {
             const n = Math.max(1, Math.min(200, Number(url.searchParams.get('n') || 50)));
@@ -895,6 +940,7 @@ async function subscribeEvents() {
             handleChat(sender, message, { fromBridge: false }).catch(() => {});
         } else if (event === 'death') {
             safety.onDeath();
+            campaign?.onDeath();
             memory.remember({ category: 'death', content: `死亡于 ${JSON.stringify(data.pos || {})}`, importance: 6 });
         } else if (event === 'spawn' || event === 'hello') {
             safety.onSpawn();
@@ -934,6 +980,7 @@ async function boot() {
 
     safety.start();
     if (CFG.scheduleEnabled) scheduler.start();
+    startCampaignLoop();
     server.listen(CFG.port, '127.0.0.1', () => log(`[brain-v7] HTTP on 127.0.0.1:${CFG.port}`));
     subscribeEvents().catch(err => log(`[brain-v7] events error: ${err?.message || err}`));
 }
