@@ -1,244 +1,1108 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>大肥鱼 DaFeiYu · 实时中控台</title>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>大肥鱼 DaFeiYu · Minecraft 纯生存实时中控台</title>
+<link rel="icon" type="image/png" href="./avatar.png" />
 <style>
-  :root{
-    --bg:#0b120d; --panel:#111b14; --panel2:#0e1711; --line:#2a4633;
-    --green:#7ee787; --green2:#3fb950; --dim:#8b9d90; --text:#e6f0e8;
-    --yellow:#e3b341; --red:#f85149; --blue:#79c0ff; --purple:#d2a8ff;
+  :root {
+    /* Palette sampled directly from DaFeiYu's DeepSeek-blue maid skin (#384070, #5868a8, #405080) */
+    --bg: #101424;
+    --panel: #1b223b;
+    --panel-dark: #14192e;
+    --slot: #111629;
+    --border-light: #5868a8;
+    --border-dark: #090c17;
+    --text: #eaf1ff;
+    --muted: #98a8d4;
+    --dfy-blue: #5b8cff;
+    --dfy-sky: #7cc7ff;
+    --dfy-indigo: #384878;
+    --green: #5ee887;
+    --green-dim: #2b7a52;
+    --gold: #ffbe4f;
+    --aqua: #6be7ff;
+    --red: #ff6b78;
   }
-  *{box-sizing:border-box}
-  body{margin:0;background:
-    radial-gradient(1200px 600px at 50% -200px,#173321 0%,var(--bg) 60%);
-    color:var(--text);font:14px/1.55 "SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace}
-  a{color:var(--green)}
-  .wrap{max-width:1180px;margin:0 auto;padding:22px 18px 50px}
-  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:18px}
-  .avatar{width:54px;height:54px;image-rendering:pixelated;border:2px solid var(--line);background:#000}
-  h1{font-size:22px;margin:0;letter-spacing:1px}
-  .sub{color:var(--dim);font-size:12px}
-  .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);
-    background:var(--panel);padding:3px 9px;border-radius:999px;font-size:12px;color:var(--dim)}
-  .dot{width:8px;height:8px;border-radius:50%;background:var(--red);display:inline-block}
-  .dot.on{background:var(--green2);box-shadow:0 0 8px var(--green2)}
-  .grid{display:grid;grid-template-columns:1.1fr .9fr;gap:14px}
-  @media(max-width:860px){.grid{grid-template-columns:1fr}}
-  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
-    border-radius:10px;padding:14px 16px;margin-bottom:14px;box-shadow:0 0 0 1px #0006 inset}
-  .card h2{font-size:13px;margin:0 0 10px;color:var(--green);letter-spacing:1px;font-weight:600}
-  .row{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px dashed #1f3326}
-  .row:last-child{border-bottom:0}
-  .k{color:var(--dim)}
-  .v{text-align:right;word-break:break-all}
-  .big{font-size:20px;color:var(--green)}
-  .task-goal{font-size:15px;color:var(--text);margin-bottom:6px}
-  .tag{font-size:11px;padding:1px 7px;border-radius:4px;border:1px solid var(--line);color:var(--dim)}
-  .tag.player{color:#0b120d;background:var(--yellow);border-color:var(--yellow);font-weight:700}
-  .tag.background{color:#0b120d;background:var(--blue);border-color:var(--blue);font-weight:700}
-  .tag.idle{color:var(--dim)}
-  .bar{height:8px;background:#0a0f0b;border:1px solid var(--line);border-radius:4px;overflow:hidden;margin:8px 0}
-  .bar > i{display:block;height:100%;background:linear-gradient(90deg,var(--green2),var(--green));width:0}
-  table{width:100%;border-collapse:collapse;font-size:12px}
-  th,td{text-align:left;padding:6px 6px;border-bottom:1px solid #1d2f22;vertical-align:top}
-  th{color:var(--dim);font-weight:500;font-size:11px}
-  tr.active td{background:#173321}
-  .p{display:inline-block;min-width:20px;text-align:center;border:1px solid var(--line);border-radius:4px;color:var(--green)}
-  .s-running{color:var(--green)} .s-due{color:var(--yellow)} .s-waiting{color:var(--dim)} .s-disabled{color:#5b6b60} .s-blocked{color:#8b9d90}
-  .map{width:100%;max-height:300px;object-fit:contain;background:#07100a;border:1px solid var(--line);border-radius:6px}
-  .chips{display:flex;flex-wrap:wrap;gap:6px}
-  .chip{border:1px solid var(--line);background:#0a140d;border-radius:4px;padding:2px 6px;font-size:11px;color:var(--dim)}
-  .chat{max-height:260px;overflow:auto}
-  .chat .msg{padding:6px 0;border-bottom:1px dashed #1f3326}
-  .chat .who{color:var(--blue)}
-  .muted{color:var(--dim)}
-  .err{color:var(--red)}
-  footer{color:#5b6b60;font-size:11px;margin-top:18px;text-align:center}
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(circle at 18% 0%, rgba(88, 104, 168, 0.28), transparent 46%),
+      radial-gradient(circle at 85% 12%, rgba(91, 140, 255, 0.16), transparent 42%),
+      var(--bg);
+    color: var(--text);
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+  .mono {
+    font-family: "Cascadia Mono", "Consolas", "JetBrains Mono", ui-monospace, monospace;
+  }
+  /* Minecraft 3D pixel bevel panel in DaFeiYu Blue */
+  .mc-panel {
+    background: var(--panel);
+    border: 3px solid var(--border-dark);
+    box-shadow:
+      inset 2px 2px 0 var(--border-light),
+      inset -2px -2px 0 #101426,
+      0 8px 22px rgba(5, 9, 24, 0.48);
+    border-radius: 3px;
+  }
+  .mc-inset {
+    background: var(--panel-dark);
+    border: 2px solid var(--border-dark);
+    box-shadow: inset 2px 2px 0 #0c1020, inset -1px -1px 0 #384878;
+    border-radius: 2px;
+  }
+  .mc-btn {
+    background: #2b365c;
+    color: var(--text);
+    border: 2px solid var(--border-dark);
+    box-shadow: inset 2px 2px 0 #5868a8, inset -2px -2px 0 #18203a;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border-radius: 2px;
+    transition: filter 0.12s;
+  }
+  .mc-btn:hover { filter: brightness(1.14); }
+  .mc-btn:active { box-shadow: inset 2px 2px 0 #18203a, inset -1px -1px 0 #5868a8; transform: translateY(1px); }
+  .mc-btn.active {
+    background: #3a5bb0;
+    box-shadow: inset 2px 2px 0 #7cc7ff, inset -2px -2px 0 #22356b;
+    color: #fff;
+  }
+
+  .wrap {
+    max-width: 1420px;
+    margin: 0 auto;
+    padding: 16px;
+  }
+
+  /* Header HUD */
+  .hud-header {
+    padding: 14px 18px;
+    margin-bottom: 14px;
+    border-top: 4px solid var(--dfy-blue);
+  }
+  .hud-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .dfy-avatar {
+    width: 48px;
+    height: 48px;
+    border: 3px solid var(--border-dark);
+    box-shadow: 0 0 0 2px var(--border-light), 0 4px 12px rgba(91, 140, 255, 0.35);
+    image-rendering: pixelated;
+    background: #232d50;
+    flex-shrink: 0;
+    display: block;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 20px;
+    letter-spacing: 0.5px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .brand-sub {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 2px;
+    border: 1px solid var(--border-dark);
+    background: #141a30;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 1px;
+    display: inline-block;
+  }
+  .dot.ok { background: var(--aqua); box-shadow: 0 0 8px var(--aqua); }
+  .dot.busy { background: var(--gold); box-shadow: 0 0 8px var(--gold); }
+  .dot.err { background: var(--red); box-shadow: 0 0 8px var(--red); }
+
+  .hud-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* Vitals Strip */
+  .vitals-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .vital-card { padding: 8px 11px; }
+  .vital-label {
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 4px;
+  }
+  .vital-val { font-size: 14px; font-weight: 700; }
+  .bar-track {
+    height: 9px;
+    background: #0c1020;
+    border: 1px solid #000;
+    margin-top: 5px;
+    overflow: hidden;
+  }
+  .bar-fill { height: 100%; transition: width 0.35s ease; }
+  .bar-hp { background: linear-gradient(90deg, #b82538, #ff5c6c); }
+  .bar-food { background: linear-gradient(90deg, #b36b22, #ffbe4f); }
+  .bar-slots { background: linear-gradient(90deg, #3858b8, #7cc7ff); }
+
+  /* Main 2-column grid */
+  .main-grid {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: 14px;
+    align-items: start;
+  }
+  @media (max-width: 1024px) {
+    .main-grid { grid-template-columns: 1fr; }
+  }
+  .col { display: flex; flex-direction: column; gap: 14px; }
+
+  .card { padding: 14px 16px; }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid #12172b;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #fff;
+  }
+  .tag {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 2px;
+    background: #141a30;
+    border: 1px solid #405080;
+    color: var(--dfy-sky);
+  }
+  .tag.warn { color: var(--gold); border-color: #826020; }
+  .tag.ok { color: var(--green); border-color: #2c7a52; }
+  .tag.err { color: var(--red); border-color: #872b36; }
+
+  /* Thought box */
+  .thought-box {
+    padding: 11px 13px;
+    border-left: 4px solid var(--dfy-blue);
+    background: #131930;
+    font-size: 13.5px;
+  }
+  .thought-meta {
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  /* Rolling plan */
+  .plan-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .plan-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 8px 10px;
+    font-size: 13.5px;
+  }
+  .plan-item.first {
+    border-left: 4px solid var(--dfy-sky);
+    background: rgba(91, 140, 255, 0.12);
+  }
+  .plan-num {
+    min-width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+    background: #273257;
+    border: 1px solid #000;
+    color: var(--dfy-sky);
+    flex-shrink: 0;
+  }
+  .plan-item.first .plan-num {
+    background: #3a5bb0;
+    color: #fff;
+  }
+
+  /* Goal tiers */
+  .goal-tiers { display: flex; flex-direction: column; gap: 8px; }
+  .goal-tier { padding: 9px 11px; font-size: 13px; }
+  .goal-tier strong { color: var(--dfy-sky); }
+
+  /* Action log */
+  .log-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 360px;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+  .log-row {
+    padding: 7px 10px;
+    font-size: 12.5px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px;
+    align-items: start;
+  }
+  .log-time { color: var(--muted); font-size: 11px; white-space: nowrap; padding-top: 2px; }
+  .log-tool { color: var(--dfy-sky); font-weight: 700; }
+  .log-args { color: #b7c4e6; font-size: 11.5px; word-break: break-all; }
+  .log-res { color: #d6e0f5; margin-top: 2px; word-break: break-word; }
+  .log-row.fail { border-left: 3px solid var(--red); }
+  .log-row.ok { border-left: 3px solid var(--dfy-blue); }
+
+  /* Map */
+  .map-layout { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+  .map-frame {
+    padding: 6px;
+    background: #0c1020;
+    border: 2px solid #000;
+    box-shadow: inset 1px 1px 0 #384878;
+    flex-shrink: 0;
+  }
+  .map-frame img {
+    width: 210px;
+    height: 210px;
+    image-rendering: pixelated;
+    display: block;
+    background: #0c1020;
+  }
+  .legend-grid {
+    flex: 1;
+    min-width: 180px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(85px, 1fr));
+    gap: 6px 10px;
+    font-size: 12px;
+  }
+  .legend-item { display: flex; align-items: center; gap: 6px; color: #d0dbf5; }
+  .swatch { width: 12px; height: 12px; border: 1px solid #000; flex-shrink: 0; }
+
+  /* Gear & durability */
+  .gear-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+  }
+  .gear-item { padding: 8px 10px; font-size: 12.5px; }
+  .gear-label { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+  .dur-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .dur-row {
+    display: grid;
+    grid-template-columns: 120px 1fr 48px;
+    gap: 8px;
+    align-items: center;
+    font-size: 12px;
+  }
+  .dur-bar { height: 8px; background: #0c1020; border: 1px solid #000; }
+  .dur-fill { height: 100%; }
+
+  /* Tabs */
+  .tab-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; }
+
+  /* MC Inventory Grid */
+  .inv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 6px;
+  }
+  .inv-slot {
+    background: var(--slot);
+    border: 2px solid #090c17;
+    box-shadow: inset 2px 2px 0 #0c1020, inset -1px -1px 0 #384878;
+    padding: 7px 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .inv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e4ecff; }
+  .inv-cnt { font-weight: 700; color: var(--dfy-sky); flex-shrink: 0; }
+
+  .subhead {
+    font-size: 12px;
+    color: var(--dfy-sky);
+    font-weight: 700;
+    margin: 12px 0 6px;
+    letter-spacing: 0.4px;
+  }
+  .subhead:first-child { margin-top: 0; }
+
+  .kv-list { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+  .kv-item { padding: 7px 10px; }
+  .empty { color: var(--muted); font-size: 12.5px; padding: 8px 4px; }
+  .footer-note { text-align: center; font-size: 11.5px; color: var(--muted); margin-top: 14px; }
+  .bot-switcher {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+  }
+  .bot-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .vision-duo {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 12px;
+    align-items: start;
+  }
+  @media (max-width: 720px) { .vision-duo { grid-template-columns: 1fr; } }
+  .vision-box { padding: 8px; text-align: center; }
+  .vision-box img {
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+    border: 2px solid #000;
+    display: block;
+    background: #0c1020;
+  }
+  .vision-cap { font-size: 11.5px; color: var(--dfy-sky); margin-top: 6px; font-weight: 600; }
+  .intent-chip {
+    display: inline-block;
+    padding: 3px 8px;
+    margin: 2px 4px 2px 0;
+    background: #233058;
+    border: 1px solid #5868a8;
+    border-radius: 2px;
+    font-size: 12px;
+    color: #eaf1ff;
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header>
-    <img class="avatar" src="./avatar.png" alt="DaFeiYu" onerror="this.style.display='none'" />
-    <div>
-      <h1>大肥鱼 <span style="color:var(--dim);font-size:14px">DaFeiYu</span></h1>
-      <div class="sub">Minecraft 纯生存 · 实时中控台 <span id="mode"></span></div>
+  <!-- Dual-Bot Architecture Switcher -->
+  <div class="mc-panel bot-switcher">
+    <div class="bot-tabs">
+      <button class="mc-btn active" id="btnModeLegacy">🐟 DaFeiYu · 旧架构稳定版 (Mineflayer + MCP)</button>
+      <button class="mc-btn" id="btnModeNative">⚡ dafeiyu · 新架构服务端原生 (Paper 20TPS + 3D视觉)</button>
     </div>
-    <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
-      <span class="pill"><i class="dot" id="connDot"></i><span id="connText">连接中…</span></span>
-      <span class="pill" id="playersPill">在线玩家: —</span>
-      <span class="pill" id="clockPill">—</span>
+    <span class="pill mono" id="dualHint">双轨并行 · 同一 MC 1.21.6 纯生存世界</span>
+  </div>
+
+  <div id="legacyView">
+  <!-- Header HUD -->
+  <header class="mc-panel hud-header">
+    <div class="hud-top">
+      <div class="brand">
+        <img class="dfy-avatar" src="./avatar.png" alt="DaFeiYu 皮肤头像" />
+        <div>
+          <h1>
+            大肥鱼 (DaFeiYu) · 纯生存实时中控台
+            <span id="statusPill" class="pill"><span class="dot"></span>连接中...</span>
+          </h1>
+          <div class="brand-sub" id="subMeta">
+            MC 1.21.6 纯生存 · 体脑解耦 + 小脑兜底 · 模型：auto/deepseek-v4.1-flash
+          </div>
+        </div>
+      </div>
+      <div class="hud-controls">
+        <span class="pill mono" id="cerebellumPill">小脑: 待命</span>
+        <span class="pill mono" id="playersPill">在线玩家: -</span>
+        <button class="mc-btn" id="btnRefresh">立即刷新</button>
+      </div>
+    </div>
+
+    <div class="vitals-strip">
+      <div class="mc-inset vital-card">
+        <div class="vital-label"><span>生命值 (HP)</span><span class="mono" id="hpText">- / 20</span></div>
+        <div class="bar-track"><div class="bar-fill bar-hp" id="hpBar" style="width:0%"></div></div>
+      </div>
+      <div class="mc-inset vital-card">
+        <div class="vital-label"><span>饥饿值 (Food)</span><span class="mono" id="foodText">- / 20</span></div>
+        <div class="bar-track"><div class="bar-fill bar-food" id="foodBar" style="width:0%"></div></div>
+      </div>
+      <div class="mc-inset vital-card">
+        <div class="vital-label"><span>当前坐标 / 生物群系</span><span class="mono" id="groundTag">-</span></div>
+        <div class="vital-val mono" id="posText">-</div>
+      </div>
+      <div class="mc-inset vital-card">
+        <div class="vital-label"><span>昼夜与天气</span><span id="weatherText">-</span></div>
+        <div class="vital-val" id="timeHintText">-</div>
+      </div>
+      <div class="mc-inset vital-card">
+        <div class="vital-label"><span>背包空位</span><span class="mono" id="slotsText">- / 36</span></div>
+        <div class="bar-track"><div class="bar-fill bar-slots" id="slotsBar" style="width:0%"></div></div>
+      </div>
     </div>
   </header>
 
-  <div class="grid">
-    <div>
-      <div class="card">
-        <h2>当前任务 · 优先级</h2>
-        <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
-          <span id="prioTag" class="tag idle">空闲</span>
-          <span id="taskStatus" class="muted">idle</span>
+  <!-- Main 2-column content -->
+  <div class="main-grid">
+    <!-- Left column: Brain, Plan, Goal, Timeline -->
+    <div class="col">
+      <section class="mc-panel card">
+        <div class="card-head">
+          <h2 class="card-title">🧠 大脑实时思考与当前执行</h2>
+          <span class="tag ok" id="healthBadge">系统健康</span>
         </div>
-        <div class="task-goal" id="taskGoal">暂无任务</div>
-        <div class="muted" id="taskStep">—</div>
-        <div class="bar"><i id="taskBar"></i></div>
-        <div class="row"><span class="k">规划器</span><span class="v" id="model">—</span></div>
-        <div class="row"><span class="k">安全</span><span class="v" id="safety">—</span></div>
-      </div>
+        <div class="thought-box" id="thoughtBox">正在拉取大肥鱼实时思考状态...</div>
+        <div class="thought-meta" id="thoughtMeta"></div>
+      </section>
 
-      <div class="card">
-        <h2>动态排班表 · 后台计划</h2>
-        <div class="muted" style="margin-bottom:8px" id="schedHint">玩家命令优先；没有玩家命令时按优先级继续后台计划。</div>
-        <table>
-          <thead><tr><th style="width:46px">优先</th><th>任务</th><th style="width:74px">状态</th><th style="width:64px">下次</th><th>上次结果</th></tr></thead>
-          <tbody id="schedBody"><tr><td colspan="5" class="muted">加载中…</td></tr></tbody>
-        </table>
-      </div>
+      <section class="mc-panel card">
+        <div class="card-head">
+          <h2 class="card-title">🧭 滚动行动计划（做一步想一步）</h2>
+          <span class="tag" id="planCountTag">0 步</span>
+        </div>
+        <ul class="plan-list" id="planList">
+          <li class="empty">加载中...</li>
+        </ul>
+      </section>
 
-      <div class="card">
-        <h2>最近对话</h2>
-        <div class="chat" id="chatBox"><div class="muted">暂无</div></div>
-      </div>
+      <section class="mc-panel card">
+        <div class="card-head">
+          <h2 class="card-title">🎯 长期主线任务与进度优先级</h2>
+          <span class="tag" id="goalOwnerTag">-</span>
+        </div>
+        <div class="goal-tiers" id="goalBox">
+          <div class="empty">加载中...</div>
+        </div>
+      </section>
+
+      <section class="mc-panel card">
+        <div class="card-head">
+          <h2 class="card-title">⚡ 最近动作执行轨迹</h2>
+          <span class="tag mono" id="toolsSummaryTag">工具: -</span>
+        </div>
+        <div class="log-list" id="actionLog">
+          <div class="empty">加载中...</div>
+        </div>
+      </section>
     </div>
 
-    <div>
-      <div class="card">
-        <h2>身体状态</h2>
-        <div class="row"><span class="k">血量 / 饥饿</span><span class="v big" id="hpFood">—</span></div>
-        <div class="row"><span class="k">坐标</span><span class="v" id="pos">—</span></div>
-        <div class="row"><span class="k">时间 / 群系</span><span class="v" id="env">—</span></div>
-        <div class="row"><span class="k">手持 / 空位</span><span class="v" id="hand">—</span></div>
-        <div class="row"><span class="k">附近敌对</span><span class="v" id="hostiles">—</span></div>
-      </div>
+    <!-- Right column: Map, Gear, Tabbed Deep State -->
+    <div class="col">
+      <section class="mc-panel card">
+        <div class="card-head">
+          <h2 class="card-title">🗺️ 实时俯视地形图（视觉感知通道）</h2>
+          <span class="tag mono" id="mapStampTag">radius=12</span>
+        </div>
+        <div class="map-layout">
+          <div class="map-frame">
+            <img id="mapImg" alt="大肥鱼实时俯视图" />
+          </div>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="swatch" style="background:#ff3b30"></span>大肥鱼本人</div>
+            <div class="legend-item"><span class="swatch" style="background:#ff9500"></span>其他玩家</div>
+            <div class="legend-item"><span class="swatch" style="background:#ff70c8"></span>动物 / 生物</div>
+            <div class="legend-item"><span class="swatch" style="background:#8b5a2b"></span>栅栏 / 门</div>
+            <div class="legend-item"><span class="swatch" style="background:#2f80ed"></span>水域</div>
+            <div class="legend-item"><span class="swatch" style="background:#f2c94c"></span>农田 / 麦田</div>
+            <div class="legend-item"><span class="swatch" style="background:#38e8ff"></span>箱 / 床 / 台 / 炉</div>
+            <div class="legend-item"><span class="swatch" style="background:#1e6b35"></span>树木</div>
+            <div class="legend-item"><span class="swatch" style="background:#8c92a4"></span>石质 / 建筑</div>
+            <div class="legend-item"><span class="swatch" style="background:#6fcf4e"></span>平整草地</div>
+          </div>
+        </div>
+      </section>
 
-      <div class="card">
-        <h2>背包</h2>
-        <div class="chips" id="inv"><span class="muted">—</span></div>
-      </div>
+      <section class="mc-panel card">
+        <div class="card-head">
+          <h2 class="card-title">🛡️ 手持、护甲与工具耐久</h2>
+          <span class="tag mono" id="xpTag">XP: -</span>
+        </div>
+        <div class="gear-grid" id="gearGrid"></div>
+        <div class="dur-list" id="durList"></div>
+      </section>
 
-      <div class="card">
-        <h2>实时俯视图</h2>
-        <img class="map" id="map" alt="DaFeiYu map" />
-      </div>
+      <section class="mc-panel card">
+        <div class="tab-bar">
+          <button class="mc-btn active" data-tab="inv">🎒 背包与箱子</button>
+          <button class="mc-btn" data-tab="radar">👁️ 玩家与事件</button>
+          <button class="mc-btn" data-tab="plugins">🧩 技能与工具</button>
+          <button class="mc-btn" data-tab="memory">💬 对话与记忆</button>
+        </div>
+
+        <div class="tab-pane active" id="tab-inv">
+          <div class="subhead">背包物品（实时统计）</div>
+          <div class="inv-grid" id="invGrid"></div>
+          <div class="subhead">附近掉落物</div>
+          <div class="kv-list" id="droppedList"></div>
+          <div class="subhead">已知基地箱子 / 木桶账本</div>
+          <div class="kv-list" id="chestList"></div>
+        </div>
+
+        <div class="tab-pane" id="tab-radar">
+          <div class="subhead">附近玩家动态（观察学习通道）</div>
+          <div class="kv-list" id="playerActList"></div>
+          <div class="subhead">附近生物</div>
+          <div class="kv-list" id="entityList"></div>
+          <div class="subhead">近 90 秒世界事件（受伤 / 反射躲避 / 睡眠）</div>
+          <div class="kv-list" id="eventList"></div>
+        </div>
+
+        <div class="tab-pane" id="tab-plugins">
+          <div class="subhead">Voyager 可复用纯生存技能库</div>
+          <div class="kv-list" id="pluginList"></div>
+          <div class="subhead">当前动态挂载的按需工具</div>
+          <div class="kv-list" id="deferredList"></div>
+        </div>
+
+        <div class="tab-pane" id="tab-memory">
+          <div class="subhead">最近公屏对话与异步快脑回复</div>
+          <div class="kv-list" id="dialogueList"></div>
+          <div class="subhead">长期教训与玩家纠错（永久记忆）</div>
+          <div class="kv-list" id="lessonList"></div>
+          <div class="subhead">已记住的重要地标</div>
+          <div class="kv-list" id="landmarkList"></div>
+        </div>
+      </section>
     </div>
   </div>
+  </div><!-- /legacyView -->
 
-  <footer>大肥鱼中控台 · 数据每秒刷新 · 只展示 DaFeiYu 一个角色</footer>
+  <!-- Native Server-Side Architecture View (lowercase dafeiyu) -->
+  <div id="nativeView" style="display:none">
+    <header class="mc-panel hud-header">
+      <div class="hud-top">
+        <div class="brand">
+          <img class="dfy-avatar" src="./avatar.png" alt="dafeiyu 皮肤头像" />
+          <div>
+            <h1>
+              小大肥鱼 (dafeiyu) · 服务端原生新架构中控台
+              <span id="nStatusPill" class="pill"><span class="dot"></span>连接中...</span>
+            </h1>
+            <div class="brand-sub" id="nSubMeta">
+              Paper 1.21.6 服务端原生 20 TPS · 第一人称 3D 视觉 + 俯视雷达 · 原生意图直出（零 JS 转写）· auto/deepseek-v4.1-flash
+            </div>
+          </div>
+        </div>
+        <div class="hud-controls">
+          <span class="pill mono" id="nVisionPill">3D视觉: 检测中</span>
+          <span class="pill mono" id="nLatencyPill">延迟: - ms</span>
+          <button class="mc-btn" id="btnNativeRefresh">立即刷新</button>
+        </div>
+      </div>
+
+      <div class="vitals-strip">
+        <div class="mc-inset vital-card">
+          <div class="vital-label"><span>生命值 (HP)</span><span class="mono" id="nHpText">- / 20</span></div>
+          <div class="bar-track"><div class="bar-fill bar-hp" id="nHpBar" style="width:0%"></div></div>
+        </div>
+        <div class="mc-inset vital-card">
+          <div class="vital-label"><span>饥饿值 (Food)</span><span class="mono" id="nFoodText">- / 20</span></div>
+          <div class="bar-track"><div class="bar-fill bar-food" id="nFoodBar" style="width:0%"></div></div>
+        </div>
+        <div class="mc-inset vital-card">
+          <div class="vital-label"><span>服务端实时坐标</span><span class="mono" id="nActionTag">idle</span></div>
+          <div class="vital-val mono" id="nPosText">-</div>
+        </div>
+        <div class="mc-inset vital-card">
+          <div class="vital-label"><span>昼夜与队列</span><span id="nDayText">-</span></div>
+          <div class="vital-val mono" id="nQueueText">队列: 0</div>
+        </div>
+        <div class="mc-inset vital-card">
+          <div class="vital-label"><span>纯生存累计统计</span><span class="mono" id="nWalkText">0m</span></div>
+          <div class="vital-val mono" id="nStatText">挖 0 · 放 0 · 合 0</div>
+        </div>
+      </div>
+    </header>
+
+    <div class="main-grid">
+      <div class="col">
+        <section class="mc-panel card">
+          <div class="card-head">
+            <h2 class="card-title">🧠 服务端原生大脑实时思考</h2>
+            <span class="tag ok" id="nBrainBadge">20 TPS 原生联动</span>
+          </div>
+          <div class="thought-box" id="nThoughtBox">正在拉取 dafeiyu 服务端原生思考状态...</div>
+          <div class="thought-meta" id="nThoughtMeta"></div>
+        </section>
+
+        <section class="mc-panel card">
+          <div class="card-head">
+            <h2 class="card-title">🧭 当前目标与滚动计划</h2>
+            <span class="tag" id="nStepCountTag">0 步</span>
+          </div>
+          <div class="mc-inset kv-item" id="nGoalText" style="margin-bottom:8px;color:var(--dfy-sky);font-weight:600">-</div>
+          <ul class="plan-list" id="nPlanList"><li class="empty">加载中...</li></ul>
+        </section>
+
+        <section class="mc-panel card">
+          <div class="card-head">
+            <h2 class="card-title">⚡ 原生意图指令批次（零 JS 转写直出）</h2>
+            <span class="tag mono" id="nLastResultTag">-</span>
+          </div>
+          <div id="nIntentChips" style="margin-bottom:8px"></div>
+          <div class="log-list" id="nDecisionLog"><div class="empty">加载中...</div></div>
+        </section>
+      </div>
+
+      <div class="col">
+        <section class="mc-panel card">
+          <div class="card-head">
+            <h2 class="card-title">👁️ 服务端原生双目视觉（实时渲染）</h2>
+            <span class="tag mono" id="nVisionStamp">-</span>
+          </div>
+          <div class="vision-duo">
+            <div class="mc-inset vision-box">
+              <img id="nFpvImg" alt="dafeiyu 第一人称 3D 视野" />
+              <div class="vision-cap">第一人称 3D 体素光线投射 (/fpv.png · 240×144)</div>
+            </div>
+            <div class="mc-inset vision-box">
+              <img id="nMapImg" alt="dafeiyu 俯视语义雷达" />
+              <div class="vision-cap">俯视 41×41 语义雷达 (/map.png)</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="mc-panel card">
+          <div class="card-head">
+            <h2 class="card-title">🎒 纯生存背包与手持物</h2>
+            <span class="tag mono" id="nHeldTag">空手</span>
+          </div>
+          <div class="inv-grid" id="nInvGrid"><div class="empty">背包为空（纯生存白手起家）</div></div>
+        </section>
+
+        <section class="mc-panel card">
+          <div class="card-head">
+            <h2 class="card-title">🌍 周边感知、聊天与服务端执行日志</h2>
+            <span class="tag mono" id="nNearTag">-</span>
+          </div>
+          <div class="subhead">附近玩家 & 怪物</div>
+          <div class="kv-list" id="nNearList"><div class="empty">暂无</div></div>
+          <div class="subhead">最近聊天</div>
+          <div class="kv-list" id="nChatList"><div class="empty">暂无</div></div>
+          <div class="subhead">20 TPS 执行日志</div>
+          <div class="kv-list" id="nLogList"><div class="empty">暂无</div></div>
+        </section>
+      </div>
+    </div>
+  </div><!-- /nativeView -->
+
+  <div class="footer-note mono" id="footerNote">
+    只读监控面板 · dafeiyu.jiangjiangze.icu · 托管于百度云服务器
+  </div>
 </div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const num = (n) => Number.isFinite(Number(n)) ? Number(n) : '—';
-let last = null;
 
-function setConn(ok, text){
-  $('connDot').classList.toggle('on', !!ok);
-  $('connText').textContent = text || (ok ? '在线' : '离线');
+document.querySelectorAll('.tab-bar .mc-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-bar .mc-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    $('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+function formatTime(iso) {
+  if (!iso) return '-';
+  try {
+    return new Date(iso).toLocaleTimeString('zh-CN', { hour12: false });
+  } catch { return String(iso); }
 }
 
-function render(d){
-  last = d;
+function renderGoals(activeGoal) {
+  const box = $('goalBox');
+  if (!activeGoal || !activeGoal.goal) {
+    $('goalOwnerTag').textContent = '无任务';
+    box.innerHTML = '<div class="empty">当前没有激活中的长期目标。</div>';
+    return;
+  }
+  $('goalOwnerTag').textContent = `发起: ${activeGoal.owner || 'player'}`;
+  const raw = String(activeGoal.goal);
+  const parts = raw.split(/(?=(?:P[1-5]|【P[1-5]|\([1-5]\)|[1-5]\）|[1-5]\.))/).map(s => s.trim()).filter(Boolean);
+  if (parts.length > 1) {
+    box.innerHTML = parts.map((p, idx) =>
+      `<div class="mc-inset goal-tier"><strong>阶段 ${idx + 1}：</strong>${esc(p)}</div>`
+    ).join('');
+  } else {
+    box.innerHTML = `<div class="mc-inset goal-tier">${esc(raw)}</div>`;
+  }
+}
+
+function renderDashboard(d) {
   const st = d.state || {};
-  const task = d.task || {status:'idle'};
-  const sched = d.schedule || {};
-  setConn(st.connected, st.connected ? '在线' : '离线');
-  $('mode').textContent = d.model ? `· ${d.model}` : '';
-  $('playersPill').textContent = (st.onlineHumans && st.onlineHumans.length)
-    ? `在线玩家: ${st.onlineHumans.join(', ')}` : '在线玩家: 无';
-  $('clockPill').textContent = new Date().toLocaleTimeString('zh-CN', {hour12:false});
-  $('model').textContent = d.model || '—';
+  const connected = st.connected !== false && Object.keys(st).length > 0;
 
-  $('hpFood').textContent = `${num(st.health)} / ${num(st.food)}`;
+  const pill = $('statusPill');
+  if (!connected) {
+    pill.innerHTML = '<span class="dot err"></span>未连上 MC 服务器';
+  } else if (d.busy) {
+    pill.innerHTML = `<span class="dot busy"></span>执行中: ${esc(d.currentTask || '自主推进')}`;
+  } else {
+    pill.innerHTML = '<span class="dot ok"></span>在线活跃';
+  }
+
+  const cb = st.cerebellum || {};
+  $('cerebellumPill').textContent = cb.active
+    ? `小脑兜底: ${cb.task || '顺手干活'}`
+    : (cb.lastTask ? `小脑: ${cb.lastTask}` : '小脑: 活跃待命');
+
+  const humans = Array.isArray(st.onlineHumans) ? st.onlineHumans : [];
+  $('playersPill').textContent = humans.length ? `在线玩家: ${humans.join(', ')}` : '在线玩家: 仅大肥鱼';
+  $('subMeta').textContent = `MC 1.21.6 纯生存 · 模型: ${d.model || 'auto/deepseek-v4.1-flash'} · 更新于 ${formatTime(d.serverTime)}`;
+
+  const hp = Number(st.health ?? 0);
+  const food = Number(st.food ?? 0);
+  const freeSlots = Number(st.freeSlots ?? 0);
+  $('hpText').textContent = `${hp.toFixed(1)} / 20`;
+  $('hpBar').style.width = `${Math.max(0, Math.min(100, (hp / 20) * 100))}%`;
+  $('foodText').textContent = `${food.toFixed(0)} / 20`;
+  $('foodBar').style.width = `${Math.max(0, Math.min(100, (food / 20) * 100))}%`;
+
+  const pos = st.position || {};
+  const env = st.env || {};
+  $('posText').textContent = pos.x !== undefined ? `(${pos.x}, ${pos.y}, ${pos.z})` : '-';
+  $('groundTag').textContent = env.biome || (st.onGround ? '着地' : '空中');
+  $('weatherText').textContent = env.weather || (st.isDay === false ? '夜晚' : '晴朗');
+  $('timeHintText').textContent = st.timeHint || (st.isDay === false ? '夜晚' : '白天');
+  $('slotsText').textContent = `${freeSlots} 空位 / 36`;
+  $('slotsBar').style.width = `${Math.max(0, Math.min(100, (freeSlots / 36) * 100))}%`;
+
+  const anomalies = Array.isArray(d.recentAnomalies) ? d.recentAnomalies : [];
+  const hb = $('healthBadge');
+  if (anomalies.length >= 2 || (d.idleProgressSec || 0) >= 60) {
+    hb.className = 'tag warn';
+    hb.textContent = anomalies.length ? `需关注 (${anomalies.length} 异常)` : `进展停滞 ${d.idleProgressSec}s`;
+  } else {
+    hb.className = 'tag ok';
+    hb.textContent = '运行健康';
+  }
+
+  const lt = d.lastThought || {};
+  const thoughtText = lt.text
+    ? esc(lt.text)
+    : (d.rollingPlan && d.rollingPlan.length
+        ? `正在按滚动计划推进：<strong>${esc(d.rollingPlan[0])}</strong>`
+        : '大肥鱼正在观察环境并自主决策下一步纯生存行动。');
+  $('thoughtBox').innerHTML = thoughtText;
+  $('thoughtMeta').innerHTML = [
+    `<span>当前动作：<strong style="color:var(--dfy-sky)">${esc(d.currentTask || '自主巡航')}</strong></span>`,
+    lt.at ? `<span>思考时间：${formatTime(lt.at)}</span>` : '',
+    `<span>距上次状态变化：${d.idleProgressSec ?? 0}s</span>`,
+    anomalies.length ? `<span style="color:var(--red)">近期异常：${esc(anomalies.join(' | '))}</span>` : ''
+  ].filter(Boolean).join('');
+
+  const plan = Array.isArray(d.rollingPlan) ? d.rollingPlan : [];
+  $('planCountTag').textContent = `${plan.length} 步`;
+  $('planList').innerHTML = plan.length
+    ? plan.map((s, i) => `<li class="mc-inset plan-item ${i === 0 ? 'first' : ''}"><span class="plan-num">${i + 1}</span><span>${esc(s)}</span></li>`).join('')
+    : '<li class="empty">当前暂无细分计划，大脑将在下一轮自动生成滚动计划。</li>';
+
+  renderGoals(d.activeGoal);
+
+  const tools = d.tools || {};
+  $('toolsSummaryTag').textContent = `工具: ${tools.coreCount || 20} 核心 + ${(tools.enabledDeferred || []).length} 已挂载 / 共 ${tools.total || 43}`;
+  const actions = Array.isArray(d.recentActions) ? [...d.recentActions].reverse() : [];
+  $('actionLog').innerHTML = actions.length
+    ? actions.map(a => {
+        const cls = a.ok === false ? 'fail' : 'ok';
+        return `<div class="mc-inset log-row ${cls}">
+          <div class="log-time mono">${formatTime(a.time)}</div>
+          <div>
+            <div><span class="log-tool mono">${esc(a.tool)}</span> <span class="log-args mono">${esc(a.args || '')}</span></div>
+            <div class="log-res">${esc(a.result || '')}</div>
+          </div>
+        </div>`;
+      }).join('')
+    : '<div class="empty">本轮启动后暂无动作记录。</div>';
+
+  $('xpTag').textContent = st.xp ? `Lv.${st.xp.level ?? 0}` : '纯生存';
+  const armor = st.armor || {};
+  const armorStr = typeof armor === 'string'
+    ? armor
+    : (Object.entries(armor).filter(([,v]) => v).map(([k,v]) => `${k}:${v}`).join(', ') || '无护甲');
+  $('gearGrid').innerHTML = `
+    <div class="mc-inset gear-item"><div class="gear-label">当前手持</div><div class="mono" style="color:var(--dfy-sky);font-weight:700">${esc(st.heldItem || '空手')}</div></div>
+    <div class="mc-inset gear-item"><div class="gear-label">护甲穿戴</div><div class="mono">${esc(armorStr)}</div></div>
+    <div class="mc-inset gear-item"><div class="gear-label">环境光照</div><div class="mono">${esc(env.light !== undefined ? `光照 ${env.light}` : '地表')}</div></div>
+  `;
+  const dur = st.toolDurability || {};
+  const durEntries = Array.isArray(dur)
+    ? dur.map(x => [x.name || x.tool || '工具', Number(x.pct ?? x.percent ?? 100)])
+    : Object.entries(dur).map(([k, v]) => [k, typeof v === 'number' ? v : Number(String(v).replace(/[^0-9.]/g, '') || 100)]);
+  $('durList').innerHTML = durEntries.length
+    ? durEntries.map(([name, pct]) => {
+        const color = pct < 20 ? '#ff6b78' : (pct < 50 ? '#ffbe4f' : '#5ee887');
+        return `<div class="dur-row">
+          <span class="mono">${esc(name)}</span>
+          <div class="dur-bar"><div class="dur-fill" style="width:${Math.max(0,Math.min(100,pct))}%;background:${color}"></div></div>
+          <span class="mono" style="text-align:right;color:${color}">${Math.round(pct)}%</span>
+        </div>`;
+      }).join('')
+    : '<div class="empty">暂无带耐久值的工具。</div>';
+
+  const inv = st.inventory || {};
+  const invEntries = Object.entries(inv).sort((a, b) => Number(b[1]) - Number(a[1]));
+  $('invGrid').innerHTML = invEntries.length
+    ? invEntries.map(([k, v]) => `<div class="inv-slot" title="${esc(k)}"><span class="inv-name mono">${esc(k)}</span><span class="inv-cnt mono">x${esc(v)}</span></div>`).join('')
+    : '<div class="empty">背包为空。</div>';
+
+  const dropped = Array.isArray(st.droppedItems) ? st.droppedItems : [];
+  $('droppedList').innerHTML = dropped.length
+    ? dropped.map(x => `<div class="mc-inset kv-item mono">${esc(typeof x === 'string' ? x : JSON.stringify(x))}</div>`).join('')
+    : '<div class="empty">附近没有未拾取的掉落物。</div>';
+
+  const chests = st.knownChestsSummary;
+  if (Array.isArray(chests) && chests.length) {
+    $('chestList').innerHTML = chests.map(c => `<div class="mc-inset kv-item mono">${esc(typeof c === 'string' ? c : JSON.stringify(c))}</div>`).join('');
+  } else if (typeof chests === 'string' && chests.trim()) {
+    $('chestList').innerHTML = `<div class="mc-inset kv-item mono">${esc(chests)}</div>`;
+  } else {
+    $('chestList').innerHTML = '<div class="empty">暂未登记基地箱子（打开或存取箱子后会自动记录）。</div>';
+  }
+
+  const pActs = Array.isArray(st.nearbyPlayerActivity) ? st.nearbyPlayerActivity : [];
+  $('playerActList').innerHTML = pActs.length
+    ? pActs.map(s => `<div class="mc-inset kv-item">🧑 ${esc(s)}</div>`).join('')
+    : '<div class="empty">附近 24 格内暂无其他真人玩家动态。</div>';
+
+  const ents = Array.isArray(st.nearbyEntities) ? st.nearbyEntities : [];
+  $('entityList').innerHTML = ents.length
+    ? ents.map(e => `<div class="mc-inset kv-item mono">🐾 ${esc(typeof e === 'string' ? e : JSON.stringify(e))}</div>`).join('')
+    : '<div class="empty">附近暂无其他生物。</div>';
+
+  const evs = Array.isArray(st.recentEvents) ? st.recentEvents : [];
+  $('eventList').innerHTML = evs.length
+    ? evs.map(e => `<div class="mc-inset kv-item">${esc(typeof e === 'string' ? e : JSON.stringify(e))}</div>`).join('')
+    : '<div class="empty">近 90 秒无异常受伤或特殊事件。</div>';
+
+  const plugins = Array.isArray(d.plugins) ? d.plugins : [];
+  $('pluginList').innerHTML = plugins.length
+    ? plugins.map(p => `<div class="mc-inset kv-item">
+        <div style="display:flex;justify-content:space-between;gap:8px">
+          <strong class="mono" style="color:var(--dfy-sky)">${esc(p.name)}</strong>
+          <span class="mono" style="color:var(--gold)">v${esc(p.version || 1)} · 已复用 ${esc(p.useCount ?? 0)} 次</span>
+        </div>
+        <div style="color:var(--muted);margin-top:3px">${esc(p.description || '')}</div>
+      </div>`).join('')
+    : '<div class="empty">暂无已注册技能插件。</div>';
+
+  const def = Array.isArray(tools.enabledDeferred) ? tools.enabledDeferred : [];
+  $('deferredList').innerHTML = def.length
+    ? `<div class="mc-inset kv-item mono">${esc(def.join(', '))}</div>`
+    : '<div class="empty">当前仅启用 20 个核心工具（按需自动挂载）。</div>';
+
+  const dlgs = Array.isArray(d.dialogues) ? d.dialogues : [];
+  $('dialogueList').innerHTML = dlgs.length
+    ? dlgs.map(x => `<div class="mc-inset kv-item">
+        <div><strong style="color:var(--dfy-sky)">${esc(x.player || '玩家')}</strong>: ${esc(x.player_msg || x.message || '')}</div>
+        ${x.bot_reply ? `<div style="color:var(--green);margin-top:3px">🐟 大肥鱼: ${esc(x.bot_reply)}</div>` : ''}
+      </div>`).join('')
+    : '<div class="empty">暂无最近对话记录。</div>';
+
+  const lessons = Array.isArray(d.lessons) ? d.lessons : [];
+  $('lessonList').innerHTML = lessons.length
+    ? lessons.map(l => `<div class="mc-inset kv-item"><span class="tag warn" style="margin-right:6px">${esc(l.category || 'lesson')}</span>${esc(l.content || '')}</div>`).join('')
+    : '<div class="empty">暂无保存的教训记录。</div>';
+
+  const landmarks = Array.isArray(d.landmarks) ? d.landmarks : [];
+  $('landmarkList').innerHTML = landmarks.length
+    ? landmarks.map(m => `<div class="mc-inset kv-item"><strong style="color:var(--dfy-sky)">${esc(m.name || '')}</strong> · ${esc(m.summary || '')}</div>`).join('')
+    : '<div class="empty">暂无已保存地标。</div>';
+
+  const ms = d.memoryStats || {};
+  $('footerNote').textContent = `只读实时中控台 · dafeiyu.jiangjiangze.icu · 独立 MC 记忆库 (${ms.memories ?? 0} 条记忆 / ${ms.entities ?? 0} 个地标 / ${ms.dialogues ?? 0} 轮对话)`;
+}
+
+let mapTick = 0;
+async function refreshAll() {
+  try {
+    const res = await fetch('./api/dashboard', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    renderDashboard(data);
+    if (mapTick % 2 === 0) {
+      $('mapImg').src = `./api/map.png?radius=12&t=${Date.now()}`;
+      $('mapStampTag').textContent = `radius=12 · ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
+    }
+    mapTick++;
+  } catch (err) {
+    $('statusPill').innerHTML = `<span class="dot err"></span>拉取失败: ${esc(err.message)}`;
+  }
+}
+
+$('btnRefresh').addEventListener('click', () => { mapTick = 0; refreshAll(); });
+
+// ==================== Dual-Bot Switcher & Native View ====================
+let activeMode = (new URLSearchParams(location.search).get('bot') === 'native') ? 'native' : 'legacy';
+
+function setMode(mode) {
+  activeMode = mode;
+  const isNative = mode === 'native';
+  $('legacyView').style.display = isNative ? 'none' : 'block';
+  $('nativeView').style.display = isNative ? 'block' : 'none';
+  $('btnModeLegacy').classList.toggle('active', !isNative);
+  $('btnModeNative').classList.toggle('active', isNative);
+  if (isNative) refreshNative(true);
+  else refreshAll();
+}
+
+$('btnModeLegacy').addEventListener('click', () => setMode('legacy'));
+$('btnModeNative').addEventListener('click', () => setMode('native'));
+$('btnNativeRefresh').addEventListener('click', () => refreshNative(true));
+
+function renderNative(d) {
+  const st = d.nativeState || {};
+  const ok = !!(d.ok && st.ok);
+  $('nStatusPill').innerHTML = ok
+    ? `<span class="dot ok"></span>20 TPS 在线 · ${esc(st.activeStatus || 'idle')}`
+    : `<span class="dot err"></span>服务端离线`;
+  $('nVisionPill').textContent = d.visionSupported ? '3D视觉: 已启用' : '3D视觉: 文本降级';
+  $('nLatencyPill').textContent = `延迟: ${d.lastLatencyMs ?? '-'} ms`;
+
+  const hp = Number(st.health ?? 20);
+  const fd = Number(st.food ?? 20);
+  $('nHpText').textContent = `${hp.toFixed(1)} / 20`;
+  $('nHpBar').style.width = `${Math.max(0, Math.min(100, hp * 5))}%`;
+  $('nFoodText').textContent = `${fd} / 20`;
+  $('nFoodBar').style.width = `${Math.max(0, Math.min(100, fd * 5))}%`;
+
   const p = st.position || {};
-  $('pos').textContent = `${num(p.x)}, ${num(p.y)}, ${num(p.z)}`;
-  $('env').textContent = `${st.timeHint || (st.isDay ? '白天' : '夜晚')} · ${st.env?.biome || '—'}`;
-  $('hand').textContent = `${st.heldItem || '空手'} · ${num(st.freeSlots)} 空位`;
-  const hs = (st.nearbyEntities || []).filter(e => e.type === 'hostile' && Number(e.dist) <= 12);
-  $('hostiles').textContent = hs.length ? hs.map(e => `${e.name}@${Math.round(e.dist)}`).join(', ') : '无';
-  $('safety').textContent = d.safety?.dead ? '死亡/等待复活' : (d.safety?.lastHazard || '正常');
+  $('nPosText').textContent = p.x != null ? `${p.x}, ${p.y}, ${p.z}` : '-';
+  $('nActionTag').textContent = st.activeStatus || 'idle';
+  $('nDayText').textContent = st.isDay ? '☀️ 白天' : '🌙 夜晚';
+  $('nQueueText').textContent = `队列: ${st.queueSize ?? 0}`;
 
-  // task / priority
-  const owner = task.owner || '';
-  let prio = '空闲', cls = 'idle';
-  if (sched.playerActive || owner.startsWith('player')) { prio = '玩家命令'; cls = 'player'; }
-  else if (sched.activeJobId || owner.startsWith('schedule')) { prio = '后台计划'; cls = 'background'; }
-  else if (task.status && task.status !== 'idle') { prio = '执行中'; cls = 'background'; }
-  $('prioTag').textContent = prio;
-  $('prioTag').className = `tag ${cls}`;
-  $('taskStatus').textContent = sched.pausedByPlayer ? '已暂停（玩家喊停）' : (task.status || 'idle');
-  $('taskGoal').textContent = task.goal || (sched.pausedByPlayer ? '等玩家下一条命令' : '暂无任务');
-  if (task.current) {
-    const c = task.current;
-    $('taskStep').textContent = `第 ${(task.cursor||0)+1}/${task.planLength||1} 步 · ${c.skill} ${JSON.stringify(c.args||{})}`;
-    $('taskBar').style.width = `${Math.min(100, ((task.cursor||0)/(task.planLength||1))*100)}%`;
-  } else {
-    $('taskStep').textContent = task.status === 'idle' ? '后台排班会在空闲时接管' : '—';
-    $('taskBar').style.width = '0%';
-  }
+  const m = st.metrics || {};
+  $('nWalkText').textContent = `${m.totalWalked ?? 0}m`;
+  $('nStatText').textContent = `挖 ${m.totalMined ?? 0} · 放 ${m.totalPlaced ?? 0} · 合 ${m.totalCrafted ?? 0}`;
 
-  // schedule
-  const jobs = sched.jobs || [];
-  if (!jobs.length) {
-    $('schedBody').innerHTML = '<tr><td colspan="5" class="muted">暂无排班</td></tr>';
-  } else {
-    $('schedBody').innerHTML = jobs.map(j => {
-      const active = sched.activeJobId === j.id;
-      const state = j.state || 'waiting';
-      const due = j.nextDueSec > 0 ? `${j.nextDueSec}s` : '现在';
-      return `<tr class="${active?'active':''}">
-        <td><span class="p">${esc(j.priority)}</span></td>
-        <td>${esc(j.goal)}<div class="muted">${esc(j.id)}</div></td>
-        <td class="s-${esc(state)}">${esc(state)}</td>
-        <td>${esc(due)}</td>
-        <td class="muted">${esc(j.lastResult || j.lastStatus || '—')}</td>
-      </tr>`;
-    }).join('');
-  }
-  $('schedHint').textContent = sched.pausedByPlayer
-    ? '玩家已喊停；下一条玩家命令会恢复执行，后台排班暂时不动。'
-    : (sched.playerActive ? `玩家命令执行中：${sched.playerGoal || ''}` : '玩家命令优先；空闲时按优先级继续后台计划。');
+  const th = d.lastThought || {};
+  $('nThoughtBox').textContent = th.text || '等待服务端原生大脑首次思考...';
+  $('nThoughtMeta').textContent = `模型: ${d.model || 'auto/deepseek-v4.1-flash'} · 响应: ${d.lastLatencyMs ?? 0}ms · ${d.busy ? '思考中...' : '实时待命'}`;
 
-  // inventory
-  const inv = Object.entries(st.inventory || {}).sort((a,b)=>b[1]-a[1]).slice(0,18);
-  $('inv').innerHTML = inv.length
-    ? inv.map(([k,v]) => `<span class="chip">${esc(k)} × ${esc(v)}</span>`).join('')
-    : '<span class="muted">空</span>';
+  const cp = d.currentPlan || {};
+  $('nGoalText').textContent = `目标：${cp.goal || '-'}`;
+  const steps = Array.isArray(cp.steps) ? cp.steps : [];
+  $('nStepCountTag').textContent = `${steps.length} 步`;
+  $('nPlanList').innerHTML = steps.length
+    ? steps.map((s, i) => `<li class="mc-inset plan-item"><span class="step-idx">${i + 1}</span><span>${esc(s)}</span></li>`).join('')
+    : '<li class="empty">暂无计划</li>';
 
-  // chats
-  const ds = d.recentDialogues || [];
-  $('chatBox').innerHTML = ds.length ? ds.slice().reverse().map(x => `
-    <div class="msg"><span class="who">${esc(x.player)}</span>：${esc(x.player_msg)}
-      <div style="color:var(--green)">🐟 ${esc(x.bot_reply)}</div></div>`).join('')
-    : '<div class="muted">暂无</div>';
+  $('nLastResultTag').textContent = `上次结果: ${st.lastResult || '-'}`;
+  const intents = Array.isArray(d.lastIntents) ? d.lastIntents : [];
+  $('nIntentChips').innerHTML = intents.length
+    ? intents.map(it => `<span class="intent-chip mono">${esc(it.op)}${it.item ? '(' + esc(it.item) + ')' : it.block_type ? '(' + esc(it.block_type) + ')' : it.type ? '(' + esc(it.type) + ')' : ''}</span>`).join('')
+    : '<span class="empty">暂无下发意图</span>';
 
-  // map
-  const map = $('map');
-  if (!map.src || !map.src.includes('/api/map.png')) {
-    map.src = `./api/map.png?t=${Date.now()}`;
-  }
-  map.onerror = () => { map.style.display = 'none'; };
+  const decs = Array.isArray(d.recentDecisions) ? d.recentDecisions : [];
+  $('nDecisionLog').innerHTML = decs.length
+    ? decs.slice(0, 8).map(x => `<div class="mc-inset kv-item">
+        <div style="display:flex;justify-content:space-between;gap:8px">
+          <strong class="mono" style="color:var(--dfy-sky)">${esc((x.ops || []).join(' → '))}</strong>
+          <span class="mono" style="color:var(--muted)">${esc(x.latencyMs ?? 0)}ms</span>
+        </div>
+        <div style="color:#d0dbf5;margin-top:2px">${esc(x.thought || '')}</div>
+      </div>`).join('')
+    : '<div class="empty">暂无决策记录</div>';
+
+  $('nHeldTag').textContent = st.heldItem ? `手持: ${st.heldItem}` : '空手';
+  const inv = st.inventory || {};
+  const invKeys = Object.keys(inv);
+  $('nInvGrid').innerHTML = invKeys.length
+    ? invKeys.map(k => `<div class="inv-slot"><span class="inv-name">${esc(k)}</span><span class="inv-cnt mono">x${esc(inv[k])}</span></div>`).join('')
+    : '<div class="empty">背包为空（纯生存白手起家）</div>';
+
+  const pls = Array.isArray(st.nearbyPlayers) ? st.nearbyPlayers : [];
+  const mobs = Array.isArray(st.nearbyHostiles) ? st.nearbyHostiles : [];
+  $('nNearTag').textContent = `玩家 ${pls.length} · 敌对 ${mobs.length}`;
+  const nearRows = [
+    ...pls.map(pl => `<div class="mc-inset kv-item">🧑 <strong style="color:var(--aqua)">${esc(pl.name)}</strong> (${esc(pl.dist)}m · 手持 ${esc(pl.held || 'air')})</div>`),
+    ...mobs.map(mb => `<div class="mc-inset kv-item">⚠️ <strong style="color:var(--red)">${esc(mb.type)}</strong> (${esc(mb.dist)}m)</div>`),
+  ];
+  $('nNearList').innerHTML = nearRows.length ? nearRows.join('') : '<div class="empty">周围 20 格内安静安全</div>';
+
+  const chats = Array.isArray(st.recentChat) ? st.recentChat.slice(-6).reverse() : [];
+  $('nChatList').innerHTML = chats.length
+    ? chats.map(c => `<div class="mc-inset kv-item"><strong style="color:var(--dfy-sky)">${esc(c.sender)}</strong>: ${esc(c.message)}</div>`).join('')
+    : '<div class="empty">暂无聊天消息</div>';
+
+  const logs = Array.isArray(st.recentLogs) ? st.recentLogs.slice(-8).reverse() : [];
+  $('nLogList').innerHTML = logs.length
+    ? logs.map(l => `<div class="mc-inset kv-item mono" style="font-size:11.5px">${esc(l.text)}</div>`).join('')
+    : '<div class="empty">暂无日志</div>';
 }
 
-async function refresh(){
-  try{
-    const r = await fetch('./api/dashboard', {cache:'no-store'});
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const d = await r.json();
-    if (!d.ok) throw new Error(d.error || 'dashboard error');
-    render(d);
-  }catch(e){
-    setConn(false, '接口异常');
-    $('taskStatus').textContent = String(e.message || e);
-    $('taskStatus').className = 'err';
+let nativeTick = 0;
+async function refreshNative(forceImg = false) {
+  try {
+    const res = await fetch('./api/native/dashboard', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    renderNative(data);
+    if (forceImg || nativeTick % 2 === 0) {
+      const ts = Date.now();
+      $('nFpvImg').src = `./api/native/fpv.png?t=${ts}`;
+      $('nMapImg').src = `./api/native/map.png?t=${ts}`;
+      $('nVisionStamp').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    }
+    nativeTick++;
+  } catch (err) {
+    $('nStatusPill').innerHTML = `<span class="dot err"></span>拉取失败: ${esc(err.message)}`;
   }
 }
 
-refresh();
-setInterval(refresh, 2000);
-setInterval(()=>{ const m=$('map'); if(m && m.style.display!=='none') m.src=`./api/map.png?t=${Date.now()}`; }, 15000);
+setMode(activeMode);
+setInterval(() => {
+  if (activeMode === 'native') refreshNative(false);
+  else refreshAll();
+}, 3500);
 </script>
 </body>
 </html>

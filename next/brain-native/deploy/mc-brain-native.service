@@ -1,0 +1,19 @@
+[Unit]
+Description=Minecraft dafeiyu Server-Native Multimodal Intent Brain (v1.0)
+After=network.target mc-baidu-tunnel.service
+Wants=mc-baidu-tunnel.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/mc/brain
+Environment=NODE_ENV=production
+Environment=NATIVE_BODY_URL=http://127.0.0.1:38767
+Environment=NATIVE_BRAIN_PORT=38768
+ExecStart=/usr/bin/node /opt/mc/brain/brain_native.mjs
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

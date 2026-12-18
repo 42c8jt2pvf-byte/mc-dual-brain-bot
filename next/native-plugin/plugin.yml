@@ -1,0 +1,10 @@
+name: DaFeiYuNative
+version: 1.0.0
+main: icu.jiangjiangze.dafeiyunative.DaFeiYuNativePlugin
+api-version: '1.21'
+description: Server-Native AI Companion (dafeiyu) with 20TPS Survival Engine, 3D First-Person Raycaster, and Native Intent Executor
+authors: [DaFeiYu]
+commands:
+  dafeiyu:
+    description: Inspect or manage native dafeiyu companion
+    usage: /dafeiyu [status|here]
