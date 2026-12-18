@@ -62,6 +62,7 @@ let mcData = null;
 let isReady = false;
 let reconnecting = false;
 let reconnectTimer = null;
+let lobbyJoining = false;
 let currentActionAbort = null;
 let physicsTicks = 0;
 let forcedMoves = 0;
@@ -414,9 +415,20 @@ function getBotStateSnapshot() {
     };
 }
 
+/** Detect the ClubCraft lobby kit (survival has tools/food, not these). */
+function isClubCraftLobby(b) {
+    try {
+        const names = new Set(b.inventory.items().map(i => i.name));
+        return names.has('chest_minecart') && names.has('compass') && names.has('black_stained_glass_pane');
+    } catch {
+        return false;
+    }
+}
+
 /** ClubCraft lobby -> Survival: right-click the compass and click the Survival head. */
 async function enterClubCraftSurvival(b) {
-    if (!b || !isReady) return;
+    if (!b || !b.entity) return;
+    if (!isClubCraftLobby(b)) return;
     const compass = b.inventory.items().find(i => i.name === 'compass');
     if (!compass) {
         console.log('[body-mcp] ClubCraft: no lobby compass, assuming already in a game');
@@ -449,11 +461,16 @@ async function enterClubCraftSurvival(b) {
     }
     await b.clickWindow(slot, 0, 0);
     console.log(`[body-mcp] ClubCraft: clicked Survival slot ${slot}`);
-    // Survival opens a second selector with Sakura/Lagoon. Pick Sakura
-    // (higher population) and fall back to the first non-old Survival shard.
-    await new Promise(r => setTimeout(r, 1500));
-    const survival = b.currentWindow;
-    if (!survival || !/Survival Selector/i.test(String(survival.title))) {
+    // Survival opens a second selector with Sakura/Lagoon. The proxy can take
+    // a few seconds to swap the window, so poll instead of a fixed sleep.
+    let survival = null;
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 250));
+        const w = b.currentWindow;
+        if (w && /Survival Selector/i.test(String(w.title))) { survival = w; break; }
+    }
+    if (!survival) {
         console.log(`[body-mcp] ClubCraft: survival shard selector missing (title=${survival ? String(survival.title) : 'none'})`);
         return;
     }
@@ -558,13 +575,43 @@ function connectBot() {
         }
         // ClubCraft: after /register or /login, use the lobby compass to enter Survival.
         if (IS_CLUBCRAFT) {
-            setTimeout(() => {
-                enterClubCraftSurvival(b).catch(err => console.log(`[body-mcp] ClubCraft join error: ${err?.message || err}`));
-            }, 6000);
+            // Some proxies send the login prompt as a title/actionbar; send
+            // /login proactively so the lobby doesn't time the client out.
+            if (SERVER_PASSWORD) {
+                setTimeout(() => {
+                    try {
+                        b.chat(`/login ${SERVER_PASSWORD}`);
+                        console.log('[body-mcp] sent server /login (proactive)');
+                    } catch {}
+                }, 2500);
+            }
+            const join = () => {
+                if (lobbyJoining || !isClubCraftLobby(b)) return;
+                lobbyJoining = true;
+                enterClubCraftSurvival(b)
+                    .catch(err => console.log(`[body-mcp] ClubCraft join error: ${err?.message || err}`))
+                    .finally(() => { lobbyJoining = false; });
+            };
+            setTimeout(join, 6000);
+            // A proxy can move the player back to the lobby without a new spawn
+            // event (e.g. survival restart). Poll the lobby kit and re-enter.
+            const timer = setInterval(join, 20_000);
+            b.once('end', () => clearInterval(timer));
         }
         console.log(`[body-mcp] ${USERNAME} spawned at (${Math.round(b.entity.position.x)}, ${Math.round(b.entity.position.y)}, ${Math.round(b.entity.position.z)}) [plugins: pathfinder,collectblock,pvp,armor-manager,auto-eat,tool]`);
         broadcastEvent('spawn', { state: getBotStateSnapshot() });
     });
+
+    // ClubCraft can gate lobby UI behind its resource pack. Accept it instead
+    // of leaving the client in the server's restricted pre-pack state.
+    try {
+        b.on('resourcePack', () => {
+            try { b.acceptResourcePack(); console.log('[body-mcp] accepted server resource pack'); } catch {}
+        });
+        b._client?.on?.('resource_pack_send', () => {
+            try { b.acceptResourcePack(); } catch {}
+        });
+    } catch {}
 
     b.on('chat', (username, message) => {
         if (!username || username === b.username) return;
