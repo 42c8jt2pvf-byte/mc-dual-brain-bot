@@ -8,6 +8,7 @@ import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
@@ -76,8 +77,13 @@ public final class VoxelRenderer {
         public final double health;
         public final int food;
         public final String activeAction;
-        public final byte[] voxels; // index = (dx * GY + dy) * GZ + dz
+        private final byte[] voxels; // index = (dx * GY + dy) * GZ + dz
         public final List<EntityBlip> entities;
+
+        // Snapshot-local: polling clients cannot grow an unbounded cache. Two endpoints
+        // may render concurrently, and each format is encoded at most once per snapshot.
+        private final Object fpvLock = new Object(), mapLock = new Object();
+        private byte[] fpvPng, mapPng;
 
         public WorldSnapshot(int originX, int originY, int originZ,
                              double eyeX, double eyeY, double eyeZ,
@@ -96,8 +102,9 @@ public final class VoxelRenderer {
             this.health = health;
             this.food = food;
             this.activeAction = activeAction;
-            this.voxels = voxels;
-            this.entities = entities;
+            if (voxels.length != GX * GY * GZ) throw new IllegalArgumentException("voxel grid size");
+            this.voxels = voxels.clone();
+            this.entities = List.copyOf(entities);
         }
 
         public byte getVoxel(int wx, int wy, int wz) {
@@ -203,8 +210,16 @@ public final class VoxelRenderer {
     }
 
     public static byte[] renderFirstPersonPng(WorldSnapshot snap) throws IOException {
+        synchronized (snap.fpvLock) {
+            if (snap.fpvPng == null) snap.fpvPng = encodeFirstPersonPng(snap);
+            return snap.fpvPng.clone();
+        }
+    }
+
+    private static byte[] encodeFirstPersonPng(WorldSnapshot snap) throws IOException {
         final int W = 240, H = 144;
         BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_RGB);
+        int[] rgb = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
         double[] zbuf = new double[W * H];
 
         // Minecraft yaw: 0=+Z, 90=-X, 180=-Z, 270=+X
@@ -315,7 +330,7 @@ public final class VoxelRenderer {
                     pixelColor = sky;
                     zbuf[py * W + px] = maxDist + 1.0;
                 }
-                img.setRGB(px, py, pixelColor);
+                rgb[py * W + px] = pixelColor;
             }
         }
 
@@ -383,6 +398,13 @@ public final class VoxelRenderer {
     }
 
     public static byte[] renderOverheadMapPng(WorldSnapshot snap) throws IOException {
+        synchronized (snap.mapLock) {
+            if (snap.mapPng == null) snap.mapPng = encodeOverheadMapPng(snap);
+            return snap.mapPng.clone();
+        }
+    }
+
+    private static byte[] encodeOverheadMapPng(WorldSnapshot snap) throws IOException {
         final int CELL = 5;
         final int SIZE = GX * CELL; // 205x205
         final int PAD = 16;

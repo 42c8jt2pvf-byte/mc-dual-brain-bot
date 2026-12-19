@@ -8,3 +8,7 @@ commands:
   dafeiyu:
     description: Inspect or manage native dafeiyu companion
     usage: /dafeiyu [status|here]
+permissions:
+  dafeiyu.manage.here:
+    description: Move the native companion to your position
+    default: op

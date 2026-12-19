@@ -1,0 +1,9 @@
+# Local body API; do not expose /exec publicly.
+http-port: 38767
+# Relative to the plugin data folder. Existing installs: explicitly set the old
+# absolute state path before upgrading if you want to retain the old NPC state.
+state-file: dafeiyu_state.json
+# No automated block, container or dropped-item changes by default.
+# Enable ONLY on an isolated test world; this is not a land-claim integration.
+allow-world-mutations: false
+mutation-world: ''

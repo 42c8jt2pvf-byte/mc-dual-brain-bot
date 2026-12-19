@@ -71,7 +71,7 @@ export class McMemoryStore {
             );
         `);
 
-        this._importLegacyOnce();
+        if (options.importLegacy !== false) this._importLegacyOnce();
     }
 
     _insertMem(category, content, player = '', importance = 6, source = 'mc-brain-v6', consolidated = 0) {

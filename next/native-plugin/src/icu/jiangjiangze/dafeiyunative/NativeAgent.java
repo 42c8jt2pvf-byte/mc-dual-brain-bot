@@ -178,30 +178,59 @@ public final class NativeAgent {
     }
 
     public JsonObject enqueueIntents(JsonObject payload) {
+        if (payload.has("replace") && (!payload.get("replace").isJsonPrimitive() || !payload.getAsJsonPrimitive("replace").isBoolean())) return rejected("invalid_replace");
         boolean replace = payload.has("replace") && payload.get("replace").getAsBoolean();
-        if (replace) {
-            intentQueue.clear();
-            activeIntent = null;
-            miningTargetBlock = null;
-            mineTicksRemaining = 0;
-        }
-        int added = 0;
-        if (payload.has("intents") && payload.get("intents").isJsonArray()) {
-            for (JsonElement el : payload.getAsJsonArray("intents")) {
-                if (el.isJsonObject()) {
-                    intentQueue.add(el.getAsJsonObject());
-                    added++;
-                }
+        List<JsonObject> accepted = new ArrayList<>();
+        JsonArray batch = new JsonArray();
+        if (payload.has("intents") && payload.get("intents").isJsonArray()) batch = payload.getAsJsonArray("intents");
+        else if (payload.has("op")) batch.add(payload);
+        if (batch.size() == 0 || batch.size() > NativePolicy.MAX_BATCH ||
+                (!replace && getQueueSize() + batch.size() > NativePolicy.MAX_QUEUE))
+            return rejected("batch_or_queue_limit");
+        for (JsonElement el : batch) {
+            if (!el.isJsonObject()) return rejected("invalid_intent");
+            JsonObject intent = el.getAsJsonObject();
+            String op = str(intent, "op", "").toLowerCase(Locale.ROOT);
+            if (!NativePolicy.OPS.contains(op)) return rejected("unknown_op");
+            if (NativePolicy.MUTATING.contains(op) && !mayMutate(getWorld())) return rejected("world_read_only");
+            for (var entry : intent.entrySet()) {
+                var val = entry.getValue();
+                if (!val.isJsonPrimitive()) return rejected("invalid_argument");
+                String key = entry.getKey();
+                if (java.util.Set.of("x","y","z","dx","dz","radius","seconds","duration_sec","distance","count").contains(key)) {
+                    if (!val.getAsJsonPrimitive().isNumber() || !NativePolicy.numericOK(key, val.getAsDouble()))
+                        return rejected("number_out_of_range");
+                } else if (!val.getAsJsonPrimitive().isString() || val.getAsString().length() > 256)
+                    return rejected("invalid_text");
             }
-        } else if (payload.has("op")) {
-            intentQueue.add(payload);
-            added = 1;
+            if (op.equals("chat") && str(intent, "message", "").isBlank()) return rejected("empty_chat");
+            if (op.equals("emote") && !java.util.Set.of("wave","jump_happy","crouch_greet","spin_look").contains(str(intent,"type","wave"))) return rejected("invalid_emote");
+            accepted.add(intent.deepCopy());
         }
+        // Validate the entire batch before clearing or queuing any action.
+        if (replace) { intentQueue.clear(); activeIntent = null; miningTargetBlock = null; mineTicksRemaining = 0; }
+        String batchId = UUID.randomUUID().toString();
+        for (int i = 0; i < accepted.size(); i++) {
+            accepted.get(i).addProperty("_batchId", batchId);
+            accepted.get(i).addProperty("_index", i);
+        }
+        intentQueue.addAll(accepted);
         JsonObject res = new JsonObject();
         res.addProperty("ok", true);
-        res.addProperty("added", added);
+        res.addProperty("status", "queued");
+        res.addProperty("batchId", batchId);
+        res.addProperty("added", accepted.size());
         res.addProperty("queueSize", getQueueSize());
         return res;
+    }
+
+    private JsonObject rejected(String reason) {
+        JsonObject out = new JsonObject(); out.addProperty("ok", false); out.addProperty("error", reason); return out;
+    }
+
+    private boolean mayMutate(World world) {
+        return world != null && NativePolicy.writable(plugin.getConfig().getBoolean("allow-world-mutations", false),
+            plugin.getConfig().getString("mutation-world", ""), world.getName());
     }
 
     private void addLog(String msg) {
@@ -324,7 +353,7 @@ public final class NativeAgent {
         if (!curLoc.getChunk().isLoaded()) curLoc.getChunk().load();
 
         // 1. Auto-pickup nearby dropped items (pure survival!)
-        if (tickCount % 5 == 0) pickupNearbyItems(w);
+        if (tickCount % 5 == 0 && mayMutate(w)) pickupNearbyItems(w);
 
         // 2. Survival hunger & regen
         if (tickCount % 200 == 0 && food > 0 && Math.random() < 0.25) {
@@ -371,6 +400,7 @@ public final class NativeAgent {
         if (activeIntent == null) {
             activeIntent = intentQueue.poll();
             if (activeIntent != null) {
+                lastResult = "result_unreported";
                 activeIntentStartTick = tickCount;
                 miningTargetBlock = null;
                 mineTicksRemaining = 0;
@@ -380,6 +410,16 @@ public final class NativeAgent {
         if (activeIntent != null) {
             boolean done = tickActiveIntent(w, activeIntent);
             if (done) {
+                if (activeIntent.has("_batchId")) {
+                    JsonObject event = new JsonObject();
+                    event.addProperty("type", "action_result");
+                    event.add("batchId", activeIntent.get("_batchId"));
+                    event.add("index", activeIntent.get("_index"));
+                    event.add("op", activeIntent.get("op"));
+                    event.addProperty("result", lastResult); // may be timeout or rejection, not necessarily success
+                    event.addProperty("tick", tickCount);
+                    sseBroadcaster.accept(gson.toJson(event));
+                }
                 activeIntent = null;
                 lastActionEndTick = tickCount;
                 if (intentQueue.isEmpty()) {
@@ -476,7 +516,7 @@ public final class NativeAgent {
         }
 
         // Zero-gap survival micro-fallback if idle > 5s (100 ticks)
-        if (tickCount - lastActionEndTick > 100 && tickCount - lastFallbackTick > 160) {
+        if (mayMutate(w) && tickCount - lastActionEndTick > 100 && tickCount - lastFallbackTick > 160) {
             lastFallbackTick = tickCount;
             // 1) Nearest dropped item within 10 blocks
             Item nearItem = findNearestItem(w, 10.0);
@@ -517,6 +557,7 @@ public final class NativeAgent {
         String op = str(intent, "op", "").toLowerCase(Locale.ROOT);
         long elapsed = tickCount - activeIntentStartTick;
 
+        if (NativePolicy.MUTATING.contains(op) && !mayMutate(w)) { lastResult = "world_read_only"; return true; }
         switch (op) {
             case "walk_to" -> {
                 double tx = intent.has("x") ? intent.get("x").getAsDouble() : x + dbl(intent, "dx", 0);
@@ -537,12 +578,12 @@ public final class NativeAgent {
                 double distGoal = dbl(intent, "distance", 2.5);
                 int maxTicks = (int) (dbl(intent, "duration_sec", 6.0) * 20);
                 Player p = name.isEmpty() ? findNearestPlayer(w, 24.0) : Bukkit.getPlayerExact(name);
-                if (p == null || !p.isOnline() || elapsed > maxTicks) {
-                    lastResult = p == null ? "player_not_found" : "followed";
-                    return true;
-                }
+                boolean online = p != null && p.isOnline();
+                boolean sameWorld = online && w.equals(p.getWorld());
+                double d = sameWorld ? p.getLocation().distance(new Location(w, x, y, z)) : Double.POSITIVE_INFINITY;
+                String end = NativePolicy.followEnd(online, sameWorld, d, distGoal, elapsed > maxTicks);
+                if (end != null) { lastResult = end; return true; }
                 activeStatus = "follow_" + p.getName();
-                double d = Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z);
                 if (d > distGoal) {
                     stepTowards(w, p.getLocation().getX(), p.getLocation().getZ(), 0.23);
                     animateWalk(false);
@@ -555,7 +596,8 @@ public final class NativeAgent {
             case "look_at" -> {
                 if (intent.has("player")) {
                     Player p = Bukkit.getPlayerExact(str(intent, "player", ""));
-                    if (p != null) faceLocation(p.getEyeLocation());
+                    if (p == null || !p.isOnline() || !w.equals(p.getWorld())) { lastResult = "look_target_unavailable"; return true; }
+                    faceLocation(p.getEyeLocation());
                 } else {
                     faceLocation(new Location(w, dbl(intent, "x", x), dbl(intent, "y", y + 1.5), dbl(intent, "z", z)));
                 }
@@ -629,7 +671,8 @@ public final class NativeAgent {
                 int by = intent.has("y") ? intent.get("y").getAsInt() : (int) Math.floor(y);
                 int bz = intent.has("z") ? intent.get("z").getAsInt() : (int) Math.floor(z);
                 Location target = new Location(w, bx + 0.5, by + 0.5, bz + 0.5);
-                if (target.distance(new Location(w, x, y + 1.0, z)) > 4.5 && elapsed < 160) {
+                if (target.distance(new Location(w, x, y + 1.0, z)) > 4.5) {
+                    if (elapsed >= 160) { lastResult = "place_unreachable"; return true; }
                     stepTowards(w, target.getX(), target.getZ(), 0.215);
                     animateWalk(false);
                     return false;
@@ -749,7 +792,8 @@ public final class NativeAgent {
                     return true;
                 }
                 Location cLoc = blk.getLocation().add(0.5, 0.5, 0.5);
-                if (cLoc.distance(new Location(w, x, y + 1.0, z)) > 4.5 && elapsed < 200) {
+                if (cLoc.distance(new Location(w, x, y + 1.0, z)) > 4.5) {
+                    if (elapsed >= 200) { lastResult = "chest_unreachable"; return true; }
                     stepTowards(w, cLoc.getX(), cLoc.getZ(), 0.215);
                     animateWalk(false);
                     return false;
@@ -831,7 +875,8 @@ public final class NativeAgent {
                 int maxT = (int) (dbl(intent, "seconds", 1.5) * 20);
                 activeStatus = "wait";
                 animateIdle();
-                return elapsed >= maxT;
+                if (elapsed >= maxT) { lastResult = "waited"; return true; }
+                return false;
             }
             default -> {
                 lastResult = "unknown_op:" + op;
