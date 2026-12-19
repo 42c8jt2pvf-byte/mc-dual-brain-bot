@@ -58,7 +58,7 @@ Player Chat / World Telemetry (Mineflayer 20Hz)
 | **Romeo-5/Minecraft-HRL-Agent** | Mineflayer + DQN/HRL | 47-skill vocabulary, T5 planner + RL policy, 4-level automatic `StuckDetector` | Academic/OSS |
 | **byte-qq/NeuroBridge** | Forge Mod + Baritone + MCP | Native client-side Baritone pathing + MCP action layer | MIT |
 | **ygbkfc/BlockBuddy** | Mineflayer + ViaProxy | High-level skill loop + memory + companion persona | GPL-3.0 |
-| **mc-dual-brain-bot (this repo)** | Mindcraft/Mineflayer Dual-System | Batched `ActionQueue` + background prefetch + `intentVersion` preemption in 1 Node process | **GPL-3.0-or-later** |
+| **mc-dual-brain-bot (this repo)** | Mindcraft/Mineflayer Dual-System | Batched `ActionQueue` + background prefetch + `intentVersion` preemption in 1 Node process | **Apache-2.0** |
 
 ## Lazy Plugin Ecosystem & Headless Claude Code Forge (v3/v4)
 
@@ -109,7 +109,7 @@ Example `~/.claude/settings.json` for an OpenAI-compatible gateway that also spe
 
 ## License
 
-This project is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE) for full details.
+This project is licensed under the **Apache License 2.0 (`Apache-2.0`)**. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE) for full details.
 ## Running two companions without shared state
 
 See [the two-role example](profiles/companions.example.json). DaFeiYu owns farm, animal and building work. XiaoFeiYu owns gathering and restocking. They share one supply handoff, not a task list or a writable state directory. `validateCompanionRoles` checks the declarative contract; it does not start a bot or enforce physical boundaries in a world.

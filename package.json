@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Minecraft-native Acting-While-Thinking dual-system AI companion architecture (ActionQueue + Background Prefetch + Multi-Brain Coordinator) built on Mineflayer/Mindcraft.",
   "type": "module",
-  "license": "GPL-3.0-or-later",
+  "license": "Apache-2.0",
   "author": "42c8jt2pvf-byte",
   "keywords": [
     "minecraft",

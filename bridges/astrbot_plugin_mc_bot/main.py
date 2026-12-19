@@ -1,4 +1,4 @@
-"""AstrBot QQ <-> Minecraft Dual-Brain Bot Bridge Plugin (GPL-3.0-or-later).
+"""AstrBot QQ <-> Minecraft Dual-Brain Bot Bridge Plugin (Apache-2.0).
 
 Connects QQ (via AstrBot + OneBot v11 / NapCat / SnowLuma) to the local
 mc-dual-brain-bot HTTP bridge (http://127.0.0.1:8777):
