@@ -26,7 +26,8 @@ import java.util.concurrent.Executors;
 
 public final class DaFeiYuNativePlugin extends JavaPlugin implements Listener {
 
-    private static final int HTTP_PORT = 38767;
+    private int httpPort;
+    private java.util.concurrent.ExecutorService httpWorkers;
     private final Gson gson = new Gson();
     private final List<OutputStream> sseClients = new CopyOnWriteArrayList<>();
 
@@ -36,7 +37,11 @@ public final class DaFeiYuNativePlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onEnable() {
-        File stateFile = new File("/opt/mc/native-agent/dafeiyu_state.json");
+        saveDefaultConfig();
+        httpPort = getConfig().getInt("http-port", 38767);
+        if (httpPort < 1 || httpPort > 65535) throw new IllegalArgumentException("Invalid body HTTP port");
+        File stateFile = new File(getConfig().getString("state-file", "dafeiyu_state.json"));
+        if (!stateFile.isAbsolute()) stateFile = new File(getDataFolder(), stateFile.getPath());
         agent = new NativeAgent(this, stateFile, this::broadcastSse);
 
         Bukkit.getPluginManager().registerEvents(this, this);
@@ -63,6 +68,7 @@ public final class DaFeiYuNativePlugin extends JavaPlugin implements Listener {
             httpServer.stop(0);
             httpServer = null;
         }
+        if (httpWorkers != null) httpWorkers.shutdownNow();
         getLogger().info("DaFeiYuNative disabled cleanly.");
     }
 
@@ -83,6 +89,10 @@ public final class DaFeiYuNativePlugin extends JavaPlugin implements Listener {
             return true;
         }
         if (args.length > 0 && args[0].equalsIgnoreCase("here") && sender instanceof Player p) {
+            if (!p.hasPermission("dafeiyu.manage.here")) {
+                sender.sendMessage("No permission to move dafeiyu.");
+                return true;
+            }
             agent.teleportTo(p.getLocation());
             sender.sendMessage("§b[dafeiyu] Teleported native agent to your location.");
             return true;
@@ -106,8 +116,9 @@ public final class DaFeiYuNativePlugin extends JavaPlugin implements Listener {
 
     private void startHttpServer() {
         try {
-            httpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", HTTP_PORT), 0);
-            httpServer.setExecutor(Executors.newFixedThreadPool(4));
+            httpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", httpPort), 0);
+            httpWorkers = Executors.newFixedThreadPool(4);
+            httpServer.setExecutor(httpWorkers);
 
             httpServer.createContext("/health", ex -> {
                 JsonObject o = new JsonObject();
@@ -148,15 +159,34 @@ public final class DaFeiYuNativePlugin extends JavaPlugin implements Listener {
                     sendJson(ex, 405, "{\"ok\":false,\"error\":\"POST required\"}");
                     return;
                 }
-                String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                String media = ex.getRequestHeaders().getFirst("Content-Type");
+                if (ex.getRequestHeaders().getFirst("Origin") != null || media == null
+                    || !"application/json".equalsIgnoreCase(media.split(";", 2)[0].trim())) {
+                    sendJson(ex, 415, "{\"ok\":false,\"error\":\"local JSON client required\"}");
+                    return;
+                }
+                byte[] bytes;
+                try (var in = ex.getRequestBody()) { bytes = in.readNBytes(NativePolicy.MAX_BODY + 1); }
+                if (bytes.length > NativePolicy.MAX_BODY) {
+                    sendJson(ex, 413, "{\"ok\":false,\"error\":\"batch too large\"}");
+                    return;
+                }
+                String body = new String(bytes, StandardCharsets.UTF_8);
                 try {
                     JsonObject req = gson.fromJson(body, JsonObject.class);
                     if (req == null) {
                         sendJson(ex, 400, "{\"ok\":false,\"error\":\"empty json\"}");
                         return;
                     }
-                    JsonObject res = agent.enqueueIntents(req);
-                    sendJson(ex, 200, gson.toJson(res));
+                    // Queue replacement and activeIntent belong to Paper's main thread.
+                    var task = Bukkit.getScheduler().callSyncMethod(this, () -> agent.enqueueIntents(req));
+                    try {
+                        JsonObject res = task.get(2, java.util.concurrent.TimeUnit.SECONDS);
+                        sendJson(ex, res.get("ok").getAsBoolean() ? 202 : 400, gson.toJson(res));
+                    } catch (java.util.concurrent.TimeoutException timeout) {
+                        task.cancel(false);
+                        sendJson(ex, 503, "{\"ok\":false,\"status\":\"acceptance_unknown\"}");
+                    }
                 } catch (Exception e) {
                     JsonObject err = new JsonObject();
                     err.addProperty("ok", false);
@@ -181,7 +211,7 @@ public final class DaFeiYuNativePlugin extends JavaPlugin implements Listener {
             });
 
             httpServer.start();
-            getLogger().info("DaFeiYuNative HTTP API listening on 127.0.0.1:" + HTTP_PORT);
+            getLogger().info("DaFeiYuNative HTTP API listening on 127.0.0.1:" + httpPort);
         } catch (IOException e) {
             getLogger().severe("Failed to start DaFeiYuNative HTTP server: " + e.getMessage());
         }

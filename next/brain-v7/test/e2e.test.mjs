@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 function listen(server) {
     return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -161,8 +162,9 @@ test('brain v7 end-to-end over a fake body and fake model', async (t) => {
     const bodyPort = await listen(fakeBody.server);
     const aiPort = await listen(fakeOpenAI.server);
     const brainPort = bodyPort + 2;
-    const child = spawn(process.execPath, ['--experimental-sqlite', path.join(process.cwd(), 'brain_v7.mjs')], {
-        cwd: process.cwd(),
+    const brainDir = fileURLToPath(new URL('../', import.meta.url));
+    const child = spawn(process.execPath, ['--experimental-sqlite', path.join(brainDir, 'brain_v7.mjs')], {
+        cwd: brainDir,
         env: {
             ...process.env,
             BODY_MCP_URL: `http://127.0.0.1:${bodyPort}`,

@@ -4,32 +4,24 @@
 // Model: exclusively auto/deepseek-v4.1-flash (fast non-thinking mode).
 
 import http from 'node:http';
-import fs from 'node:fs';
-import { McMemoryStore } from './mc_memory_store.mjs';
+import { McMemoryStore } from '../brain-v7/mc_memory_store.mjs';
 
 const NATIVE_URL = process.env.NATIVE_BODY_URL || 'http://127.0.0.1:38767';
 const BRAIN_PORT = Number(process.env.NATIVE_BRAIN_PORT || 38768);
-const MODEL = 'auto/deepseek-v4.1-flash';
+const MODEL = process.env.NATIVE_MODEL || 'auto/deepseek-v4.1-flash';
+const MODEL_BASE = (process.env.NATIVE_MODEL_BASE_URL || 'http://127.0.0.1:3425/v1').replace(/\/+$/, '');
+const AUTONOMY = process.env.NATIVE_AUTONOMY === '1';
+const QUICK_NAME = /(?:大肥鱼|小肥鱼|小鱼|(?<![a-z0-9_])dafeiyu(?![a-z0-9_]))/i;
 const IGNORED_SENDERS = new Set(['dafeiyu', 'Server', 'Console', 'Rcon', 'RCON', 'ViaVersion', 'CoreProtect']);
 
-function readApiKey() {
-    for (const p of ['/opt/mc/mindcraft/keys.json', '/opt/mc/brain/keys.json']) {
-        try {
-            const k = JSON.parse(fs.readFileSync(p, 'utf8'));
-            if (k.OPENAI_API_KEY) return k.OPENAI_API_KEY;
-        } catch {}
-    }
-    return process.env.OPENAI_API_KEY || 'sk-dummy';
-}
-
-const API_KEY = readApiKey();
+const API_KEY = process.env.NATIVE_MODEL_API_KEY;
 
 async function callLlm(messages) {
-    const res = await fetch('http://127.0.0.1:3425/v1/chat/completions', {
+    const res = await fetch(`${MODEL_BASE}/chat/completions`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${API_KEY}`,
+            ...(API_KEY ? { Authorization: `Bearer ${API_KEY}` } : {}),
         },
         body: JSON.stringify({
             model: MODEL,
@@ -45,7 +37,7 @@ async function callLlm(messages) {
     return JSON.parse(text);
 }
 
-const memory = new McMemoryStore({ memDir: '/opt/mc/memory_native' });
+const memory = new McMemoryStore({ memDir: process.env.NATIVE_MEMORY_DIR || '/opt/mc/memory_native', importLegacy: false });
 
 // Runtime dashboard state
 let busy = false;
@@ -55,12 +47,40 @@ let lastThought = { text: '正在初始化服务端原生视觉与意图管线..
 let currentPlan = { goal: '纯生存探索基地、协助玩家与大哥 DaFeiYu', steps: ['观察周围环境与第一人称视野', '收集基础木材/农作物并保持生态循环', '与附近玩家互动'] };
 let lastIntents = [];
 let recentDecisions = [];
+const recentActionResults = [];
 let latestNativeState = null;
-let pendingTrigger = null;
+const MAX_PENDING_PLAYERS = 32;
+const pendingPlayers = [];
+let drainScheduled = false;
+let rejectedPlayerTriggers = 0;
+
+function thinkAndAct(triggerReason = 'periodic') {
+    const isPlayer = triggerReason.startsWith('chat:');
+    if (!isPlayer) {
+        if (AUTONOMY && !busy && !pendingPlayers.length) void processTrigger(triggerReason);
+        return;
+    }
+    if (pendingPlayers.length >= MAX_PENDING_PLAYERS) {
+        rejectedPlayerTriggers++;
+        console.warn('[brain-native] player trigger queue full; new trigger rejected');
+        return;
+    }
+    pendingPlayers.push(triggerReason);
+    schedulePlayerDrain();
+}
+
+function schedulePlayerDrain() {
+    if (busy || drainScheduled || !pendingPlayers.length) return;
+    drainScheduled = true;
+    queueMicrotask(() => {
+        drainScheduled = false;
+        if (!busy && pendingPlayers.length) void processTrigger(pendingPlayers.shift());
+    });
+}
 let lastThinkTs = 0;
 
 const SYSTEM_PROMPT = `你是 Minecraft 1.21.6 服务器上的【服务端原生 AI 伙伴】「dafeiyu」（全小写），直接运行在 Paper 服务端 20 TPS 内核中！
-你的大哥叫 DaFeiYu（旧架构），你俩共同生活在同一个纯生存世界里，一起陪伴主人 jingjiangze 和其他玩家。
+优先回应叫到你名字的玩家，并依据真实场景协助。
 
 【核心规则】
 1. 纯生存原则：严禁作弊，所有物品必须通过采集、合成、农耕或从基地箱子存取获得。
@@ -118,11 +138,8 @@ function parseJsonSafe(raw) {
     return JSON.parse(body);
 }
 
-async function thinkAndAct(triggerReason = 'periodic') {
-    if (busy) {
-        pendingTrigger = triggerReason;
-        return;
-    }
+async function processTrigger(triggerReason) {
+    const isPlayer = triggerReason.startsWith('chat:');
     busy = true;
     const t0 = Date.now();
     try {
@@ -139,10 +156,8 @@ async function thinkAndAct(triggerReason = 'periodic') {
             ]);
         }
 
-        const memSnippets = memory.search ? (await memory.search(triggerReason, 4).catch(() => [])) : [];
-        const memText = Array.isArray(memSnippets) && memSnippets.length
-            ? memSnippets.map(m => `- ${m.content || m.text || JSON.stringify(m)}`).join('\n')
-            : '(暂无历史记忆)';
+        let memText = '(暂无历史记忆)';
+        try { memText = memory.buildPromptMemory?.(triggerReason) || memText; } catch {}
 
         const stateSummary = JSON.stringify({
             trigger: triggerReason,
@@ -158,8 +173,6 @@ async function thinkAndAct(triggerReason = 'periodic') {
             nearbyHostiles: state.nearbyHostiles,
             nearbyItems: state.nearbyItems,
             nearbyBlocks: state.nearbyBlocks,
-            recentChat: (state.recentChat || []).slice(-6),
-            recentLogs: (state.recentLogs || []).slice(-5),
         });
 
         const userText = `触发原因: ${triggerReason}\n相关记忆:\n${memText}\n\n当前服务端实时状态(JSON):\n${stateSummary}\n\n请结合视觉画面(若有)与状态，输出下一步原生 JSON 决策。`;
@@ -193,6 +206,8 @@ async function thinkAndAct(triggerReason = 'periodic') {
 
         lastLatencyMs = Date.now() - t0;
         const content = resp?.choices?.[0]?.message?.content || '';
+        // A player arrived while an autonomous model call was in flight.
+        if (!isPlayer && pendingPlayers.length) return;
         const plan = parseJsonSafe(content);
 
         if (plan.thought) {
@@ -213,11 +228,11 @@ async function thinkAndAct(triggerReason = 'periodic') {
         const intents = Array.isArray(plan.intents) ? plan.intents.slice(0, 6) : [];
         if (intents.length > 0) {
             lastIntents = intents;
-            const replace = triggerReason.startsWith('chat:');
+            // A later plan cannot silently erase previously admitted actions.
             const execRes = await fetchJson(`${NATIVE_URL}/exec`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ replace, intents }),
+                body: JSON.stringify({ replace: false, intents }),
             });
             recentDecisions.unshift({
                 ts: Date.now(),
@@ -225,7 +240,9 @@ async function thinkAndAct(triggerReason = 'periodic') {
                 thought: lastThought.text,
                 ops: intents.map(i => i.op),
                 latencyMs: lastLatencyMs,
-                execOk: !!execRes.ok,
+                queueAccepted: execRes.ok === true,
+                batchId: typeof execRes.batchId === 'string' ? execRes.batchId : null,
+                executionVerified: false,
             });
             if (recentDecisions.length > 20) recentDecisions.pop();
             console.log(`[brain-native] (${lastLatencyMs}ms, vision=${visionSupported}) -> ${intents.map(i => i.op).join(' -> ')}`);
@@ -235,11 +252,7 @@ async function thinkAndAct(triggerReason = 'periodic') {
         console.error('[brain-native] think error:', e?.message || e);
     } finally {
         busy = false;
-        if (pendingTrigger) {
-            const next = pendingTrigger;
-            pendingTrigger = null;
-            setTimeout(() => thinkAndAct(next), 300);
-        }
+        schedulePlayerDrain();
     }
 }
 
@@ -265,9 +278,11 @@ async function startSseLoop() {
                     const raw = frame.slice(5).trim();
                     try {
                         const ev = JSON.parse(raw);
-                        if (ev.type === 'chat' && !IGNORED_SENDERS.has(ev.sender)) {
-                            console.log(`[brain-native] chat from ${ev.sender}: ${ev.message}`);
-                            thinkAndAct(`chat:${ev.sender}:${ev.message}`);
+                        if (ev.type === 'chat' && !IGNORED_SENDERS.has(ev.sender) && typeof ev.message === 'string' && QUICK_NAME.test(ev.message)) {
+                            thinkAndAct(`chat:${String(ev.sender).slice(0, 40)}:${ev.message.slice(0, 500)}`);
+                        } else if (ev.type === 'action_result' && typeof ev.batchId === 'string' && Number.isInteger(ev.index)) {
+                            recentActionResults.unshift({ batchId: ev.batchId.slice(0, 64), index: ev.index, op: String(ev.op).slice(0, 64), result: String(ev.result).slice(0, 100), tick: Number(ev.tick) || 0 });
+                            if (recentActionResults.length > 40) recentActionResults.pop();
                         } else if (ev.type === 'queue_empty') {
                             if (Date.now() - lastThinkTs > 3500) {
                                 thinkAndAct('queue_empty');
@@ -301,13 +316,13 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
 
     if (url.pathname === '/health') {
-        res.end(JSON.stringify({ ok: true, agent: 'dafeiyu', model: MODEL, visionSupported, busy, lastLatencyMs }));
+        res.end(JSON.stringify({ ok: true, agent: 'dafeiyu', model: MODEL, visionSupported, busy, lastLatencyMs, pendingPlayers: pendingPlayers.length, rejectedPlayerTriggers }));
         return;
     }
 
     if (url.pathname === '/dashboard') {
         let memStats = {};
-        try { memStats = memory.stats ? memory.stats() : {}; } catch {}
+        try { memStats = memory.getStats ? memory.getStats() : {}; } catch {}
         res.end(JSON.stringify({
             ok: true,
             agent: 'dafeiyu',
@@ -320,7 +335,10 @@ const server = http.createServer(async (req, res) => {
             lastThought,
             currentPlan,
             lastIntents,
+            pendingPlayers: pendingPlayers.length,
+            rejectedPlayerTriggers,
             recentDecisions: recentDecisions.slice(0, 12),
+            recentActionResults: recentActionResults.slice(0, 24),
             memoryStats: memStats,
             nativeState: latestNativeState,
         }));
@@ -332,7 +350,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(BRAIN_PORT, '127.0.0.1', () => {
-    console.log(`[brain-native] dafeiyu Server-Native Brain listening on 127.0.0.1:${BRAIN_PORT}`);
+    console.log(`[brain-native] dafeiyu Server-Native Brain listening on 127.0.0.1:${server.address().port}`);
     startSseLoop();
     setTimeout(() => thinkAndAct('startup_boot'), 2500);
 });

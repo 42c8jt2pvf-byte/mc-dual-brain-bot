@@ -16,6 +16,10 @@
   ],
   "scripts": {
     "check": "node --check src/team/action_queue.js && node --check src/team/coordinator.js",
-    "watch": "python tools/watch_mc_progress.py --once"
+    "watch": "python tools/watch_mc_progress.py --once",
+    "test": "npm run test:core && npm run test:legacy && npm run test:native",
+    "test:core": "node --test test/companion_roles.test.js next/fleet/test/plan.test.mjs",
+    "test:legacy": "npm --prefix next/brain-v7 test",
+    "test:native": "node --test \"next/brain-native/test/*.test.mjs\""
   }
 }
